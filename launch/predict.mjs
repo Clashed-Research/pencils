@@ -145,6 +145,37 @@ export async function prepareResolution(proposal, { wallet, side }) {
   return { blockhash, lastValidBlockHeight, transaction: transaction.serialize({ requireAllSignatures: false }).toString("base64") };
 }
 
+export async function prepareWinningsClaim(proposal, wallet) {
+  const signer = parseAddress(wallet);
+  const state = await checkVault(proposal, proposal.vault);
+  if (!state.winningSide) throw Object.assign(new Error("Winnings are available after the market resolves"), { status: 409 });
+  const market = parseAddress(state.market);
+  const { client, mint } = predictClient();
+  const yes = client.yesMint(market);
+  const no = client.noMint(market);
+  const winningMint = state.winningSide === "yes" ? yes : no;
+  const winningAccount = await connection.getAccountInfo(getAssociatedTokenAddressSync(winningMint, signer));
+  if (!winningAccount || AccountLayout.decode(winningAccount.data).amount === 0n) {
+    throw Object.assign(new Error("This wallet has no unclaimed winning shares"), { status: 409 });
+  }
+  const instruction = await client.ix.claimWinnings({ signer, market, collateralMint: mint });
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
+  const transaction = new Transaction({ feePayer: signer, recentBlockhash: blockhash }).add(
+    ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }),
+    ...[yes, no, mint].map((token) => createAssociatedTokenAccountIdempotentInstruction(
+      signer, getAssociatedTokenAddressSync(token, signer), signer, token,
+    )),
+    instruction,
+  );
+  const preview = await connection.simulateTransaction(
+    new VersionedTransaction(transaction.compileMessage()), { sigVerify: false },
+  );
+  if (preview.value.err) {
+    throw Object.assign(new Error("Predict could not verify this claim. Check your devnet SOL balance and try again."), { status: 422 });
+  }
+  return { blockhash, lastValidBlockHeight, transaction: transaction.serialize({ requireAllSignatures: false }).toString("base64") };
+}
+
 export async function readProposalStates(proposals) {
   const linked = proposals.filter(({ vault, depth }) => vault && depth);
   if (!linked.length) return proposals;
@@ -307,21 +338,27 @@ export async function readPortfolio(address, proposals, markets) {
     readAccounts(client.accounts.market, marketAddresses),
   ]);
   const balances = new Map();
-  for (const { account } of tokenAccounts.value) {
+  const amountsByAccount = new Map();
+  for (const { account, pubkey } of tokenAccounts.value) {
     const { mint: token, amount } = AccountLayout.decode(account.data);
     const key = token.toBase58();
     balances.set(key, (balances.get(key) ?? 0n) + amount);
+    amountsByAccount.set(pubkey.toBase58(), amount);
   }
   const amount = (mintAddress) => (balances.get(mintAddress.toBase58()) ?? 0n).toString();
   const now = Math.floor(Date.now() / 1000);
   const valuations = marketAccounts.map((market) => portfolioMarketValue(market, now));
   const positions = markets.flatMap((market, index) => [
-    { side: "yes", amount: amount(client.yesMint(marketAddresses[index])) },
-    { side: "no", amount: amount(client.noMint(marketAddresses[index])) },
-  ].filter(({ amount }) => amount !== "0").map((position) => {
+    { side: "yes", token: client.yesMint(marketAddresses[index]) },
+    { side: "no", token: client.noMint(marketAddresses[index]) },
+  ].map(({ side, token }) => ({ side, token, amount: amount(token) })).filter(({ amount }) => amount !== "0").map(({ side, token, amount }) => {
     const price = valuations[index]?.basisYes;
-    const value = price == null ? null : Number(position.amount) / 1e6 * (position.side === "yes" ? price : 1 - price);
-    return { ...market, ...position, value };
+    const value = price == null ? null : Number(amount) / 1e6 * (side === "yes" ? price : 1 - price);
+    const confirmed = marketAccounts[index];
+    const winner = confirmed?.resolved && confirmed.winningSide === (side === "yes" ? 1 : 2);
+    const claimable = winner ? amountsByAccount.get(getAssociatedTokenAddressSync(token, owner).toBase58()) ?? 0n : 0n;
+    return { ...market, resolved: confirmed?.resolved ?? market.resolved, winningSide: confirmed?.winningSide ?? market.winningSide,
+      side, amount, value, claimable: claimable.toString() };
   }));
   const launchedIds = new Set(markets.map(({ proposalId }) => proposalId));
   const commitments = commits.flatMap((commit, index) => {

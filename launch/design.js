@@ -206,7 +206,8 @@
     return signature;
   }
   async function signFundingAction(session, id, action, fields = {}) {
-    const prepared = await read(api + "/" + encodeURIComponent(id) + "/funding", {
+    const endpoint = action === "winnings" ? "/winnings" : "/funding";
+    const prepared = await read(api + "/" + encodeURIComponent(id) + endpoint, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action, wallet: session.address, ...fields }),
     });
@@ -518,17 +519,19 @@
     if (!portfolio) {
       return heading + `<div class="empty"><p role="status">${esc(portfolioError || "Reading your balances and positions from Solana…")}</p>${portfolioError ? '<button class="btn dark" data-refresh-portfolio>Retry</button>' : ""}</div></div>`;
     }
+    const receipt = portfolioClaim?.session === connectedWallet ? portfolioClaim : null;
     const positionRows = (positions) => positions.map((position) => {
       const side = position.side.toUpperCase();
       const outcome = position.winningSide === 1 ? "YES" : "NO";
       const result = position.resolved ? ` · Resolved ${outcome}${outcome === side ? " · Winning shares" : ""}`
         : Date.now() >= position.endsAt * 1000 ? " · Awaiting resolution" : "";
-      return `<div class="prow"><div><a class="ti" href="${esc(position.path)}">${esc(position.question)}</a><div class="mt"><span class="side ${position.side}">${side}</span> ${tradeAmount(position.amount)} shares${result}</div>${position.value != null ? `<div class="mt">Estimated value ${displayMoney(position.value)}</div>` : ""}</div></div>`;
+      const canClaim = Number(position.claimable) > 0 && !(receipt?.signature && receipt.action === "winnings" && receipt.id === position.proposalId);
+      return `<div class="prow"><div><a class="ti" href="${esc(position.path)}">${esc(position.question)}</a><div class="mt"><span class="side ${position.side}">${side}</span> ${tradeAmount(position.amount)} shares${result}</div>${position.value != null ? `<div class="mt">Estimated value ${displayMoney(position.value)}</div>` : ""}</div>
+        ${canClaim ? `<button class="btn dark sm" data-portfolio-claim="${esc(position.proposalId)}" data-claim-action="winnings" ${receipt?.pending ? "disabled" : ""}>Claim ${tradeAmount(position.claimable)} mUSDC</button>` : ""}</div>`;
     }).join("");
     const block = (title, rows, empty) => `<section class="blk"><h3>${title}</h3>${rows || `<div class="empty"><p>${empty}</p></div>`}</section>`;
-    const receipt = portfolioClaim?.session === connectedWallet ? portfolioClaim : null;
     const commitments = portfolio.commitments.map((commit) => {
-      const result = receipt?.id === commit.id ? receipt : null;
+      const result = receipt?.id === commit.id && receipt.action !== "winnings" ? receipt : null;
       const action = commit.claimed ? "" : commit.refundOpen ? "refund" : commit.launched ? "claim-lp" : "";
       const label = commit.claimed ? commit.launched ? "LP claimed" : "Refund claimed"
         : commit.refundOpen ? "Refund available" : commit.launched ? "LP shares available" : "View vault status on Launch";
@@ -550,6 +553,9 @@
       (portfolioError ? `<p role="status">${esc(portfolioError)}</p>` : "") +
       block("Positions", positionRows(portfolio.positions.filter((position) => !position.resolved)), "No open or pending positions in Pencils markets.") +
       block("Resolved", positionRows(portfolio.positions.filter((position) => position.resolved)), "No resolved positions.") +
+      (receipt?.action === "winnings" ? `<p role="status">${receipt.signature
+        ? `<a href="https://explorer.solana.com/tx/${encodeURIComponent(receipt.signature)}?cluster=devnet">View confirmed winnings claim</a>`
+        : esc(receipt.message)}</p>` : "") +
       block("Launch commitments", commitments, "No liquidity commitments in Pencils vaults.") +
       block("LP positions", liquidity, "No LP shares held. Claim eligible shares under Launch commitments.") +
       `<p class="note">LP value includes estimated unclaimed proceeds. P&amp;L uses the deposit basis and excludes prior withdrawals and claims. Predict distributes swap fees to the protocol and market creator.</p></div>`;
@@ -586,16 +592,18 @@
   async function claimFromPortfolio(id, action) {
     const session = connectedWallet;
     const commitment = portfolio?.commitments.find((commit) => commit.id === id);
-    if (!session || portfolioClaim?.pending || !commitment || commitment.claimed ||
-        !(action === "refund" && commitment.refundOpen || action === "claim-lp" && commitment.launched)) return;
+    const eligible = action === "winnings"
+      ? portfolio?.positions.some((position) => position.proposalId === id && Number(position.claimable) > 0)
+      : commitment && !commitment.claimed &&
+        (action === "refund" && commitment.refundOpen || action === "claim-lp" && commitment.launched);
+    if (!session || portfolioClaim?.pending || !eligible) return;
     const claim = { session, id, action, pending: true, message: "Approve the claim in your wallet." };
     portfolioClaim = claim;
     rerender();
     try {
       claim.signature = await signFundingAction(session, id, action);
       if (connectedWallet === session) {
-        const commitment = portfolio.commitments.find((commit) => commit.id === id);
-        if (commitment) Object.assign(commitment, { claimed: true, refundOpen: false });
+        if (action !== "winnings" && commitment) Object.assign(commitment, { claimed: true, refundOpen: false });
         await loadPortfolio();
       }
     } catch (error) {

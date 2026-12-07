@@ -32,6 +32,6 @@ The submission runs on Solana devnet with test funds. The ZEC example had 130 mU
 2. Confirm the vault with a Solana devnet wallet, then open the proposal from the Funding tab. Backers can pool mUSDC during the funding window.
 3. When funding ends, inspect the on-chain minimum and the depth estimate at the actual split. A ready proposal can be launched with a wallet signature. An eligible failed launch can be refunded by its backers.
 4. Open the confirmed market on Pencils.buzz. An active market accepts wallet-signed Predict trades. After the applicable deadline, the creator wallet can publish the final outcome.
-5. Open [Portfolio](https://pencils.buzz/#portfolio) to see outcome holdings, eligible refunds, LP claims, and estimated LP returns.
+5. Open [Portfolio](https://pencils.buzz/#portfolio) to redeem winning shares after settlement, see outcome holdings, claim eligible refunds or LP shares, and review estimated LP returns.
 
 Devnet SOL pays transaction fees. Predict mUSDC supplies the devnet collateral. The confirmed ZEC example can be read without a wallet. Check the live market feed for a market with trading still open.
