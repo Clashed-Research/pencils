@@ -228,9 +228,11 @@
       share.querySelector("[data-copy]").dataset.copy = url;
     }
     const badge = wrapper.querySelector(".pmeta .chip:last-child");
-    panel.innerHTML = '<div class="ctop"><strong data-vault-heading>Launch funding</strong><span class="chip">Solana Devnet</span></div><p class="note" role="status"></p><div class="live-actions"></div>';
+    panel.innerHTML = '<div class="ctop"><strong data-vault-heading>Launch funding</strong><span class="chip">Solana Devnet</span></div><p class="note" role="status"></p>' +
+      '<div data-live-checks aria-live="polite"></div><div class="live-actions"></div>';
     const status = panel.querySelector("[role=status]");
     const actions = panel.querySelector(".live-actions");
+    const checks = panel.querySelector("[data-live-checks]");
     const targetText = "Funding target: " + proposal.targetUsdc + " mUSDC.";
     function action(label, perform) {
       const button = document.createElement("button");
@@ -287,11 +289,16 @@
       status.append(" ", link);
     }
     let displayedState;
+    let displayedActions;
     async function update(onlyWhenChanged = false) {
       const state = await read(endpoint + "/readiness");
-      const key = state.status + ":" + state.refundOpen;
+      const claimable = state.refundOpen && BigInt(state.committedUsdcRaw) > 0n;
+      const actionKey = state.status + ":" + claimable;
+      const key = [actionKey, state.committedUsdcRaw, state.yesUsdcRaw].join(":");
       if (onlyWhenChanged && displayedState === key) return;
       displayedState = key;
+      const updateActions = displayedActions !== actionKey;
+      displayedActions = actionKey;
       applyProposalState(proposal, state);
       depthCurve = state.depthCurve;
       if (depthPlot) {
@@ -319,14 +326,21 @@
       status.textContent = committed + " mUSDC committed. " + (state.estimate
         ? "Depth target at the current split: " + state.estimate.targetUsdc + " mUSDC."
         : targetText);
-      if (state.status === "shortfall" && state.thresholdMet && !state.depthMet) {
-        status.append(" Vault minimum met. Depth target missed.");
-      }
-      actions.replaceChildren();
+      const result = (met) => met ? '<span class="chip ready">Met</span>' : '<span class="chip funding">Not met</span>';
+      const minimum = tradeAmount(state.minimumUsdcRaw);
+      const depthTargetText = state.estimate ? `${state.estimate.targetUsdc} mUSDC at ${state.openingYesPercent.toFixed(2)}% YES`
+        : "Needs YES and NO liquidity within Predict’s 1%–99% opening range";
+      const combined = state.thresholdMet && state.depthMet;
+      checks.innerHTML = `<dl class="kv">
+        <div><dt>Vault minimum <small>${minimum} mUSDC</small></dt><dd>${result(state.thresholdMet)}</dd></div>
+        <div><dt>Opening depth <small>${depthTargetText}</small></dt><dd>${result(state.depthMet)}</dd></div>
+      </dl>${state.status === "funding" ? `<p class="note">${combined ? "Both checks pass at the current split." : "At least one check is below target."} The split can change until funding closes.</p>` : ""}`;
+      if (updateActions) actions.replaceChildren();
       if (state.status === "funding") {
         status.append(" Funding closes " + new Date(state.commitEndTs * 1000).toLocaleString(undefined, {
           dateStyle: "medium", timeStyle: "long",
         }) + ".");
+        if (!updateActions) return;
         const amount = document.createElement("input");
         amount.type = "number"; amount.min = "1"; amount.step = "0.000001"; amount.value = "10";
         amount.setAttribute("aria-label", "Commitment in mUSDC");
@@ -338,27 +352,27 @@
         amountField.append(amount, Object.assign(document.createElement("span"), { textContent: "mUSDC" }));
         actions.append(amountField, side);
         action("Commit liquidity", () => submitFunding("commit", { amount: amount.value, side: side.value }));
-      } else if (state.status === "ready") {
+      } else if (state.status === "ready" && updateActions) {
         action("Launch funded market", () => submitFunding("launch"));
-      } else if (state.status === "launched" && state.market) {
+      } else if (state.status === "launched" && state.market && updateActions) {
         const link = document.createElement("a");
         link.className = "btn yes block lg";
         link.href = "/solana/market/" + encodeURIComponent(proposal.id);
         link.textContent = "Open market on Pencils.buzz";
         actions.append(link);
-      } else {
+      } else if (state.status !== "ready" && state.status !== "launched") {
         status.append(" " + (state.status === "expired"
           ? "Launch window expired. This vault cannot reopen. Create a new proposal and vault to fund it again."
           : "Funding is closed. Funding or depth requirements were not met."));
       }
-      if (state.refundOpen && BigInt(state.committedUsdcRaw) > 0n) {
+      if (claimable) {
         status.append(" Eligible backers can claim their full commitment.");
-        action("Claim refund", () => submitFunding("refund"));
+        if (updateActions) action("Claim refund", () => submitFunding("refund"));
       } else if (state.status === "shortfall" && !state.refundOpen) {
         status.append(" Predict opens refunds if this vault is still unlaunched at " +
           new Date(state.launchDeadlineTs * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) + ".");
       }
-      action("Refresh readiness", () => update());
+      if (updateActions) action("Refresh readiness", () => update());
     }
     pollVault = () => update(true);
     status.textContent = "Checking the confirmed Predict vault…";

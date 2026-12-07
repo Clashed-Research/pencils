@@ -99,7 +99,7 @@ export function assessVaultDepth(proposal, vault, chainTime) {
   return {
     status: vault.launched ? "launched" : chainTime < end ? "funding" : chainTime >= deadline
       ? "expired" : thresholdMet && depthMet ? "ready" : "shortfall",
-    committedUsdcRaw: total.toString(), thresholdMet, depthMet, openingYesPercent,
+    committedUsdcRaw: total.toString(), minimumUsdcRaw: vault.minTotal.toString(), thresholdMet, depthMet, openingYesPercent,
     yesUsdcRaw: yes.toString(), commitCount: vault.commitCount,
     refundOpen: !vault.launched && chainTime >= end && (!thresholdMet || chainTime >= deadline),
     commitEndTs: end, launchDeadlineTs: deadline, estimate,
