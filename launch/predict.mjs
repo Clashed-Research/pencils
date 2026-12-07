@@ -251,6 +251,10 @@ export async function readPortfolio(address, proposals, markets) {
     if (!total) return [];
     return [{ id, question, total: total.toString(), claimed: commit.claimed, launched: launchedIds.has(id) }];
   });
+  const unclaimed = new Set(commitments.filter((commit) => !commit.claimed && !commit.launched).map(({ id }) => id));
+  const vaultStates = await readProposalStates(proposals.filter(({ id }) => unclaimed.has(id)));
+  const refundable = new Set(vaultStates.filter(({ readiness }) => readiness?.refundOpen).map(({ id }) => id));
+  for (const commitment of commitments) commitment.refundOpen = refundable.has(commitment.id);
   const liquidity = markets.filter((_, index) => lpPositions[index] && !lpPositions[index].shares.isZero());
   return { balance: amount(mint), positions, commitments, liquidity };
 }

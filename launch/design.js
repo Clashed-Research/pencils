@@ -26,6 +26,7 @@
   let portfolio = null;
   let portfolioError = "";
   let portfolioRequest;
+  let portfolioRefund;
   let pollVault;
   let connectingWallet = null;
   let walletEventsOff;
@@ -199,6 +200,13 @@
     if (confirmation.value.err) throw new Error("Solana Devnet rejected the transaction");
     return signature;
   }
+  async function signFundingAction(session, id, action, fields = {}) {
+    const prepared = await read(api + "/" + encodeURIComponent(id) + "/funding", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, wallet: session.address, ...fields }),
+    });
+    return signDevnet(session, prepared);
+  }
   function proposalPanel(wrapper, proposal) {
     const panel = wrapper.querySelector(".pr aside .panel");
     if (!panel) return;
@@ -238,10 +246,7 @@
     const endpoint = api + "/" + encodeURIComponent(proposal.id);
     async function submitFunding(actionName, fields = {}) {
       const session = await connectLiveWallet();
-      const { address } = session;
-      const prepared = await read(endpoint + "/funding", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: actionName, wallet: address, ...fields }) });
-      const signature = await signDevnet(session, prepared);
+      const signature = await signFundingAction(session, proposal.id, actionName, fields);
       await update();
       const link = document.createElement("a");
       link.href = "https://explorer.solana.com/tx/" + encodeURIComponent(signature) + "?cluster=devnet";
@@ -421,7 +426,16 @@
       return `<div class="prow"><div><a class="ti" href="${esc(position.path)}">${esc(position.question)}</a><div class="mt"><span class="side ${position.side}">${side}</span> ${tradeAmount(position.amount)} shares${result}</div></div></div>`;
     }).join("");
     const block = (title, rows, empty) => `<section class="blk"><h3>${title}</h3>${rows || `<div class="empty"><p>${empty}</p></div>`}</section>`;
-    const commitments = portfolio.commitments.map((commit) => `<div class="prow"><div><a class="ti" href="${prefix}/proposals/${encodeURIComponent(commit.id)}">${esc(commit.question)}</a><div class="mt">${tradeAmount(commit.total)} mUSDC committed · ${commit.claimed ? "Claimed" : commit.launched ? "Market launched" : "View vault status on Launch"}</div></div></div>`).join("");
+    const receipt = portfolioRefund?.session === connectedWallet ? portfolioRefund : null;
+    const commitments = portfolio.commitments.map((commit) => {
+      const result = receipt?.id === commit.id ? receipt : null;
+      const label = commit.claimed ? commit.launched ? "LP claimed" : "Refund claimed"
+        : commit.refundOpen ? "Refund available" : commit.launched ? "Market launched" : "View vault status on Launch";
+      return `<div class="prow"><div><a class="ti" href="${prefix}/proposals/${encodeURIComponent(commit.id)}">${esc(commit.question)}</a>
+        <div class="mt">${tradeAmount(commit.total)} mUSDC committed · ${label}</div>
+        ${result ? `<div role="status">${result.signature ? `<a href="https://explorer.solana.com/tx/${encodeURIComponent(result.signature)}?cluster=devnet">View confirmed refund</a>` : esc(result.message)}</div>` : ""}
+        </div>${commit.refundOpen ? `<button class="btn dark sm" data-portfolio-refund="${esc(commit.id)}" ${receipt?.pending ? "disabled" : ""}>Claim refund</button>` : ""}</div>`;
+    }).join("");
     const liquidity = portfolio.liquidity.map((market) => `<div class="prow"><div><a class="ti" href="${esc(market.path)}">${esc(market.question)}</a><div class="mt">LP shares held</div></div></div>`).join("");
     return heading + `<div class="psum"><div>Wallet balance<b>${tradeAmount(portfolio.balance)} mUSDC</b></div></div><button class="btn line sm" data-refresh-portfolio>Refresh portfolio</button>` +
       (portfolioError ? `<p role="status">${esc(portfolioError)}</p>` : "") +
@@ -451,7 +465,30 @@
 
   document.addEventListener("click", (event) => {
     if (event.target.closest("[data-refresh-portfolio]")) loadPortfolio();
+    const refund = event.target.closest("[data-portfolio-refund]");
+    if (refund) claimPortfolioRefund(refund.dataset.portfolioRefund);
   });
+
+  async function claimPortfolioRefund(id) {
+    const session = connectedWallet;
+    if (!session || portfolioRefund?.pending || !portfolio?.commitments.some((commit) => commit.id === id && commit.refundOpen)) return;
+    const claim = { session, id, pending: true, message: "Approve the refund in your wallet." };
+    portfolioRefund = claim;
+    rerender();
+    try {
+      claim.signature = await signFundingAction(session, id, "refund");
+      if (connectedWallet === session) {
+        const commitment = portfolio.commitments.find((commit) => commit.id === id);
+        if (commitment) Object.assign(commitment, { claimed: true, refundOpen: false });
+        await loadPortfolio();
+      }
+    } catch (error) {
+      claim.message = error.message;
+    } finally {
+      claim.pending = false;
+      if (CUR === "portfolio" && connectedWallet === session) rerender();
+    }
+  }
   render = function renderLiveDesign() {
     pollVault = null;
     renderHandoff();

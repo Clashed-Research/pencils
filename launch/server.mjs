@@ -96,7 +96,7 @@ createServer(async (req, res) => {
     const address = searchParams.get("wallet");
     if (!address || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) return json(res, 400, { error: "Enter a valid Solana address" });
     try {
-      return json(res, 200, await readPortfolio(address, linkedProposals.all(), await readMarketFeed()));
+      return json(res, 200, await readPortfolio(address, linkedProposals.all().map(withDepth), await readMarketFeed()));
     } catch (error) {
       return json(res, error.status || 503, { error: error.status ? error.message : "Solana portfolio is temporarily unavailable" });
     }
