@@ -2,6 +2,20 @@
 
 Pencils Launch helps creators open prediction markets with enough liquidity for their intended opening trades. A creator sets a depth target and a funding window. Backers commit liquidity to a Predict vault. Once a funded market launches on Solana, Pencils.buzz and other integrating apps can list that same market and use its pool for trading.
 
+## Built during the hackathon
+
+Clashed built the Solana launch flow during the hackathon, including the pm-AMM depth calculator, Predict commitment-vault integration, public market feed, and the trading, portfolio, and creator resolution screens on Pencils.buzz. The earlier NEAR Testnet project predates this work and is being sunset.
+
+## Why Predict’s pm-AMM
+
+The creator can define opening depth as a concrete trade size and maximum price move. Pencils uses Predict’s pricing math to estimate the collateral needed for both sides, then checks the target again at the actual backer split. The funded vault opens a pool against which traders can execute immediately. The same pool serves Pencils.buzz and other apps through the public market address.
+
+## Resolution and devnet evidence
+
+The published rules specify the source and deadline before funding. The wallet that creates the vault is the on-chain market authority. Pencils enables its resolver controls after trading and the published deadline close. Creator resolution requires trust in that wallet’s decision. An independent resolver or a dispute mechanism would require additional integration.
+
+The submission runs on Solana devnet with test funds. The ZEC example had 130 mUSDC in opening commitments, a confirmed market launch, a verified post-launch swap, and a confirmed LP claim. These are devnet integration results. Trading has closed on that example, and the market awaits resolution.
+
 ## Review the live build
 
 - [Pencils Launch](https://pencils.buzz/launch/) for proposal creation, vault funding, and launch readiness.
@@ -9,6 +23,7 @@ Pencils Launch helps creators open prediction markets with enough liquidity for 
 - [Technical demo](https://pencils.buzz/demovideo) for a product walkthrough.
 - [Confirmed ZEC launch](https://pencils.buzz/solana/market/1c3d4c63-b25b-49ff-8a94-74d92287ceb5) and the [Solana devnet market account](https://explorer.solana.com/address/7gq2WzXVs64zVwydjYQftXMmiPFrfpDeCfxsYmKKeYbz?cluster=devnet).
 - [Confirmed launch transaction](https://explorer.solana.com/tx/42ysBjcc2hVFpaDJcmeZHWfBYxzRCd5jZQ4ddh4UcasAxbZrs5s9XD2td7MG5Q6trBndDi3p9G3cZmcCqrg7pqTG?cluster=devnet) and a [confirmed post-launch swap](https://explorer.solana.com/tx/489h4JVsjihu6Z9rfcmgEnv1FmXenmcUUiAKW3GNNRWCeyFzPje5GiZT5rToHDTRLe9doRQYDvEKorxsyFukorw3?cluster=devnet).
+- [Confirmed LP claim](https://explorer.solana.com/tx/cCFMFnYuNsagW4cmPNYUGzgw7SKuCRCUwa3YVgmzQXrirdEmxMtPfqxW5daq6XhwUoJ38hiuhFHNTeg1pM31xNo?cluster=devnet).
 - [Public market feed](https://pencils.buzz/launch/api/v1/markets) and [integration guide](SOLANA.md) for developers.
 
 ## Reviewer walkthrough

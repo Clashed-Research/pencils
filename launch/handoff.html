@@ -66,7 +66,7 @@ a{color:inherit}
 </head>
 <body>
 <style>
-#landing{position:relative;background:#fff}
+#landing{position:relative;background:#fff;overflow-x:clip}
 #scene{position:fixed;inset:0;width:100vw;height:100vh;display:block;z-index:0}
 .lnav{position:fixed;top:0;left:0;right:0;z-index:10;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(env(safe-area-inset-top,0px) + 14px) clamp(16px,4vw,44px) 14px}
 .lnav-r{display:flex;gap:4px;align-items:center}
@@ -79,6 +79,14 @@ a{color:inherit}
 .lsec.hero,.lsec.end{justify-content:center;text-align:center}
 .lsec.hero .txt,.lsec.end .txt{max-width:1000px}
 .hero h1{font-family:var(--serif);font-weight:400;font-size:clamp(56px,10.5vw,164px);line-height:.92;letter-spacing:-.035em;margin:0}
+.lsec.hero .txt{width:100%;min-width:0}
+.hero h1{font-size:clamp(42px,8vw,108px)}
+.hero .lead{margin:18px auto;color:var(--ink)}
+.home-depth{display:block;width:min(100%,420px);margin:20px auto 0;padding:14px 18px;border:1px solid var(--line);border-radius:18px;background:#fff;text-align:left;color:var(--ink);text-decoration:none}
+.home-depth:hover,.home-depth:focus-visible{border-color:var(--yes)}
+.home-depth strong,.home-depth span{display:block}
+.home-depth strong{font-size:20px}
+.home-depth span{font-size:14px;color:var(--ink2)}
 .ln{display:block;overflow:hidden;padding-bottom:.07em}.ln>span{display:block}
 .play .ln>span{animation:rise 1.15s var(--ease) both .45s}.play .ln:nth-child(2)>span{animation-delay:.62s}
 .play .lead,.play .ctas{animation:fadein .9s ease both 1s}
@@ -134,9 +142,10 @@ a{color:inherit}
     <li><button data-act="scrollto" data-k="5"><i></i><span>Trade</span></button></li>
   </ol>
   <section class="lsec hero" data-k="0"><div class="txt">
-    <h1><span class="ln"><span class="pen">Written in pencil.</span></span><span class="ln"><span>Settled in ink.</span></span></h1>
-    <p class="lead">Creators and communities propose a question, backers fund its opening liquidity, and the market opens on Solana once it can take real trades.</p>
-    <div class="ctas"><a class="btn dark lg" href="#markets">Explore markets</a><a class="btn ghost lg" href="#launch">Launch a market</a></div>
+    <h1>Fund a market before it opens.</h1>
+    <p class="lead">Set a depth target, pool liquidity from backers, and launch a prediction market on Solana.</p>
+    <div class="ctas"><a class="btn dark lg" href="#launch">Open Pencils Launch</a><a class="btn ghost lg" href="#markets">Explore markets</a></div>
+    <a class="home-depth" href="#launch"><strong>Depth calculator</strong><span>At 50% opening odds, a 3 mUSDC trade with a 5-point price limit needs about 18 mUSDC in opening liquidity.</span></a>
   </div><div class="hint">Scroll</div></section>
   <section class="lsec" data-k="1"><div class="txt"><div class="stp">Step 1 of 5</div><h2>Ask a question people care about.</h2><p>Write it as YES or NO, say exactly what counts as each, link the source that will settle it, and name who resolves it.</p></div></section>
   <section class="lsec" data-k="2"><div class="txt"><div class="stp">Step 2 of 5</div><h2>Decide how deep it should be.</h2><p>Pick a typical order and the biggest price move you'll accept. Pencils works out the liquidity the pool needs to take that order on either side.</p></div></section>

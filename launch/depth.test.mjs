@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { assessVaultDepth, estimateLaunchDepth, resolutionDeadline } from "./depth.mjs";
+
+const proposal = { depth: { orderUsdc: 3, maxMovePoints: 5, openingYesPercent: 50 } };
+const raw = (amount) => BigInt(amount) * 1_000_000n;
+function vault(yes, no, fields = {}) {
+  return {
+    yesTotal: raw(yes), noTotal: raw(no), minTotal: raw(18), commitCount: 2,
+    commitEndTs: 100, marketEndTs: 1_000, launched: false, ...fields,
+  };
+}
+
+test("the published depth example keeps both opening trades within five points", () => {
+  const quote = estimateLaunchDepth(proposal.depth);
+  assert.equal(quote.targetUsdc, 18);
+  for (const move of Object.values(quote.estimatedMovePoints)) assert(move <= 5);
+  assert.equal(estimateLaunchDepth({ ...proposal.depth, orderUsdc: 20 }).targetUsdc, 119);
+});
+
+test("depth quotes reject out-of-range inputs", () => {
+  for (const invalid of [{ orderUsdc: 0 }, { maxMovePoints: 26 }, { openingYesPercent: 100 }]) {
+    assert.throws(() => estimateLaunchDepth({ ...proposal.depth, ...invalid }));
+  }
+});
+
+test("a fully funded vault still waits until the commitment window ends", () => {
+  assert.equal(assessVaultDepth(proposal, vault(9, 9), 99).status, "funding");
+  const closed = assessVaultDepth(proposal, vault(9, 9), 100);
+  assert.equal(closed.status, "ready");
+  assert.equal(closed.estimate.targetUsdc, 18);
+  assert.equal(closed.refundOpen, false);
+});
+
+test("a skewed funding split can meet the vault minimum while missing the depth target", () => {
+  const state = assessVaultDepth(proposal, vault(17, 1), 100);
+  assert.equal(state.status, "shortfall");
+  assert.equal(state.thresholdMet, true);
+  assert.equal(state.depthMet, false);
+  assert(state.estimate.targetUsdc > 18);
+});
+
+test("one-sided and unfunded vaults have no executable opening quote", () => {
+  assert.equal(assessVaultDepth(proposal, vault(18, 0), 100).estimate, null);
+  const empty = assessVaultDepth(proposal, vault(0, 0), 100);
+  assert.equal(empty.estimate, null);
+  assert.equal(empty.openingYesPercent, null);
+});
+
+test("refund eligibility follows the on-chain floor and launch cutoff", () => {
+  assert.equal(assessVaultDepth(proposal, vault(8, 9), 99).refundOpen, false);
+  assert.equal(assessVaultDepth(proposal, vault(8, 9), 100).refundOpen, true);
+  assert.equal(assessVaultDepth(proposal, vault(17, 1), 699).refundOpen, false);
+  const expired = assessVaultDepth(proposal, vault(17, 1), 700);
+  assert.equal(expired.status, "expired");
+  assert.equal(expired.refundOpen, true);
+});
+
+test("a confirmed market remains launched after expiry and cannot refund commitments", () => {
+  const launched = assessVaultDepth(proposal, vault(10, 10, {
+    launched: true, market: { toBase58: () => "confirmed-market" },
+  }), 2_000);
+  assert.equal(launched.status, "launched");
+  assert.equal(launched.market, "confirmed-market");
+  assert.equal(launched.refundOpen, false);
+});
+
+test("resolution deadlines preserve UTC and accept historical date-only proposals", () => {
+  assert.equal(resolutionDeadline("Deadline: 2026-12-31T16:30:00Z"), Date.UTC(2026, 11, 31, 16, 30));
+  assert.equal(resolutionDeadline("Deadline: 2026-12-31"), Date.UTC(2026, 11, 31, 23, 59, 59));
+  assert.equal(resolutionDeadline("No structured deadline"), null);
+  assert(Number.isNaN(resolutionDeadline("Deadline: 2026-02-30T12:00:00Z")));
+});
