@@ -934,12 +934,24 @@ function vProposal(p){syncStatus(p);const t=tot(p),tg=target(p),y=yesAmt(p),R=re
 function fundingWindowLabel(minutes){return minutes<60?minutes+' minutes':minutes>1440?minutes/1440+' days':minutes===60?'1 hour':minutes/60+' hours'}
 const blankDraft=()=>({q:'',yes:'',no:'',src:'',dl:'',resolver:'',notes:'',topic:'Crypto',order:S.calc.order,move:S.calc.move,p0:S.calc.p0,win:1});
 function deadlineLabel(value){if(!value)return'';if(/^\d{4}-\d{2}-\d{2}$/.test(value))return dstr(ymd(value));return value.slice(0,10)+' at '+value.slice(11,16)+' UTC'}
-function qchecks(d){return[['Ends with a question mark',/\?\s*$/.test(d.q)&&d.q.trim().length>=15],['Has a deadline',/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(d.dl)&&Date.parse(d.dl+'Z')>Date.now()],['Source is a link',/^https?:\/\/\S+\.\S+/.test(d.src)],['YES and NO both defined',d.yes.trim().length>=10&&d.no.trim().length>=10],['Resolver named',d.resolver.trim().length>=2]]}
+const questionBytes=value=>new TextEncoder().encode(value.trim()).length;
+function shorterQuestion(value){
+ const original=value.trim();
+ let shorter=original.replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/\s+/g,' ')
+  .replace(/\bperpetuals\b/gi,'perps').replace(/\band\b/gi,'&')
+  .replace(/\b(?:surpass|exceed)\b/gi,'top').replace(/\bsubmissions\b/gi,'entries');
+ if(/^(?:will|is|are|did|does|do|has|have|can|was|were)\b/i.test(shorter)&&!shorter.endsWith('?'))shorter=shorter.replace(/[.!]+$/,'')+'?';
+ return shorter!==original&&shorter.endsWith('?')&&questionBytes(shorter)<=64?shorter:'';
+}
+function qchecks(d){return[['Ends with a question mark',/\S+\?\s*$/.test(d.q)],['64 bytes or fewer',questionBytes(d.q)<=64],['Has a deadline',/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(d.dl)&&Date.parse(d.dl+'Z')>Date.now()],['Source is a link',/^https?:\/\/\S+\.\S+/.test(d.src)],['YES and NO both defined',d.yes.trim().length>=10&&d.no.trim().length>=10],['Resolver named',d.resolver.trim().length>=2]]}
 function vNew(){if(!S.draft)S.draft=blankDraft();const d=S.draft,st=S.wstep;const ok1=qchecks(d).every(c=>c[1]);
  const stepBtn=(n,l)=>`<button class="${st===n?'on':''} ${n<st?'done':''}" data-wstep="${n}"><i>${n<st?'✓':n}</i>${l}</button>`;
  let body='';
  if(st===1)body=`<div class="formcard">
-  <div class="field"><label for="dq">Question</label><div class="hint2">One YES or NO question with a clear deadline.</div><textarea id="dq" class="qin" data-d="q" maxlength="160" placeholder="Will SOL close above $300 on any day before March 31, 2027?">${esc(d.q)}</textarea></div>
+  <div class="field"><label for="dq">Question</label><div class="hint2" id="question-limit">Write one YES or NO question in up to 64 bytes. Accents, curly quotes, and emoji can use more than one byte.</div>
+  <textarea id="dq" class="qin" data-d="q" maxlength="500" aria-describedby="question-limit question-count" placeholder="Will SOL close above $300 by March 31?">${esc(d.q)}</textarea>
+  <div class="mrow"><span id="question-count" role="status">${questionBytes(d.q)} / 64 bytes</span><button type="button" class="btn line sm" data-question-help>Suggest shorter wording</button></div>
+  <div id="question-suggestion" aria-live="polite"></div></div>
   <div class="qcheck" id="qcheck"></div>
   <div class="two"><div class="field"><label for="dyes">Resolves YES if</label><textarea id="dyes" data-d="yes" placeholder="Exactly what has to happen, and where it will be shown.">${esc(d.yes)}</textarea></div>
   <div class="field"><label for="dno">Resolves NO if</label><textarea id="dno" data-d="no" placeholder="What counts as NO, including if nothing happens.">${esc(d.no)}</textarea></div></div>
@@ -1089,6 +1101,38 @@ document.addEventListener('input',e=>{const t=e.target;
  if(t.dataset.d){S.draft[t.dataset.d]=t.value;save();draftPreview();const nb=$('[data-wstep="2"].btn');if(nb&&S.wstep===1)nb.disabled=!qchecks(S.draft).every(c=>c[1]);return}
  if(t.dataset.apiv){S.apiv[t.dataset.apiv]=t.value;const e2=EPS.find(x=>x.k===S.api);const v={};e2.params.forEach(([n,dd])=>v[n]=S.apiv[e2.k+n]??dd);$('#apiout').textContent=JSON.stringify(apiCall(e2.k,v),null,2);return}});
 document.addEventListener('change',e=>{if(e.target.id==='fsort'){S.f.sort=e.target.value;render.keep=1;rerender();render.keep=0}if(e.target.dataset.d==='topic'){S.draft.topic=e.target.value;save();draftPreview()}});
+document.addEventListener('input',e=>{
+ if(e.target.id!=='dq')return;
+ const bytes=questionBytes(e.target.value), count=$('#question-count');
+ count.textContent=bytes+' / 64 bytes'+(bytes>64?' · Too long':'');
+ e.target.setAttribute('aria-invalid',String(bytes>64));
+ $('#question-suggestion').replaceChildren();
+});
+document.addEventListener('click',e=>{
+ if(!e.target.closest('[data-question-help]'))return;
+ const input=$('#dq'), suggestion=$('#question-suggestion');
+ const shorter=shorterQuestion(input.value);
+ suggestion.replaceChildren();
+ if(!shorter){
+  const tip=document.createElement('p');
+  tip.className='note';
+  tip.textContent=/^\s*(what|which|how much)\b/i.test(input.value)
+   ?'Choose one measurable threshold. For example, “Will BTC reach $90k by Dec 31?”'
+   :'Keep the event and threshold in the question. Put source details and timing in the resolution rules. Use familiar abbreviations.';
+  suggestion.append(tip);
+  return;
+ }
+ const text=document.createElement('p');
+ text.className='note';text.textContent=shorter+' ('+questionBytes(shorter)+' bytes)';
+ const apply=document.createElement('button');
+ apply.type='button';apply.className='btn line sm';apply.textContent='Use suggestion';
+ apply.addEventListener('click',()=>{
+  input.value=shorter;
+  input.dispatchEvent(new Event('input',{bubbles:true}));
+  input.focus();
+ });
+ suggestion.append(text,apply);
+});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeSheet();if((e.key==='Enter'||e.key===' ')&&e.target.matches('[data-go].card')){e.preventDefault();go(e.target.dataset.go)}});
 window.addEventListener('hashchange',route);
 window.__pencils={route,LOGO,$,$$,clamp,RM,scrollKey,depthTarget,buyMove:(P,L,c)=>(buyYes(P,L,c).p-P)*100};
