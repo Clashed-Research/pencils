@@ -372,8 +372,9 @@
     return `<div class="wrap">
       <div class="crumb"><a href="#markets">Markets</a><span>/</span><span class="chip dev">Solana Devnet</span></div>
       <div class="mk"><div class="mk-h mk-main"><h1 class="mtitle">${esc(proposal.q)}</h1></div><div class="mk-b">
-        <section class="blk"><h3>Resolution ${proposal.dl ? `<small>Deadline ${esc(proposal.dl)}</small>` : ""}</h3>
+        <section class="blk"><h3>Resolution ${proposal.dl ? `<small>Deadline ${esc(deadlineLabel(proposal.dl))}</small>` : ""}</h3>
           <div class="rules"><div class="rule y"><b>Resolves YES if</b><p>${esc(proposal.yes)}</p></div><div class="rule n"><b>Resolves NO if</b><p>${esc(proposal.no)}</p></div></div>
+          ${proposal.notes ? `<h4>Additional rules or disclaimer</h4><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(proposal.notes)}</p>` : ""}
           <dl class="kv rmeta"><div><dt>Source</dt><dd><a href="${esc(proposal.src)}">View evidence source</a></dd></div><div><dt>Named resolver</dt><dd>${esc(proposal.resolver)}</dd></div></dl>
         </section>
         <section class="blk"><h3>Launch record</h3><dl class="kv rmeta"><div><dt>Confirmed market</dt><dd style="overflow-wrap:anywhere"><a class="mono" href="${esc(explorer)}">${esc(state.market)}</a></dd></div><div><dt>Proposal</dt><dd><a href="${prefix}/proposals/${encodeURIComponent(proposal.id)}">View on Pencils Launch</a></dd></div></dl></section>
@@ -536,7 +537,7 @@
   };
   function proposalFromRow(row) {
     const { depth } = row;
-    const ruleFields = /^YES: ([\s\S]+?)\r?\nNO: ([\s\S]+?)\r?\nDeadline: (\d{4}-\d{2}-\d{2})\r?\nResolver: ([\s\S]+)$/.exec(row.rules);
+    const ruleFields = /^YES: ([\s\S]+?)\r?\nNO: ([\s\S]+?)\r?\nDeadline: (\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}Z)?)\r?\nResolver: ([\s\S]+?)(?:\r?\nAdditional rules or disclaimer: ([\s\S]+))?$/.exec(row.rules);
     const proposal = {
       id: row.id, q: row.question, by: creatorToken(row.id) ? "you" : "community",
       live: true,
@@ -546,6 +547,7 @@
       ends: 0, created: Date.parse(row.created_at), vault: row.vault,
       yes: ruleFields?.[1] ?? row.rules, no: ruleFields?.[2] ?? "See the published resolution rules.", src: row.source,
       resolver: ruleFields?.[4] ?? "See the published resolution rules.", dl: ruleFields?.[3] ?? "",
+      notes: ruleFields?.[5] ?? "",
     };
     if (row.readiness) applyProposalState(proposal, row.readiness);
     return proposal;
@@ -678,11 +680,13 @@
   async function publishLive() {
     const draft = S.draft;
     if (!draft || !qchecks(draft).every(([, valid]) => valid)) throw new Error("Finish the question and rules first");
+    const notes = draft.notes?.trim();
     const row = await read(api, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         question: draft.q,
-        rules: `YES: ${draft.yes}\nNO: ${draft.no}\nDeadline: ${draft.dl}\nResolver: ${draft.resolver}`,
+        rules: `YES: ${draft.yes}\nNO: ${draft.no}\nDeadline: ${draft.dl}:00Z\nResolver: ${draft.resolver}` +
+          (notes ? "\nAdditional rules or disclaimer: " + notes : ""),
         source: draft.src, orderUsdc: draft.order, maxMovePoints: draft.move, openingYesPercent: draft.p0,
         fundingHours: Math.round((draft.win ?? 1) * 24),
       }),

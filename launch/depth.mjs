@@ -1,5 +1,14 @@
 import { estimateSwapOutput, phi, phiInv } from "@pm-amm/sdk/math";
 
+export function resolutionDeadline(rules) {
+  const value = /^Deadline: ([^\r\n]+)\r?$/m.exec(rules)?.[1];
+  if (value === undefined) return null;
+  const utc = /^\d{4}-\d{2}-\d{2}$/.test(value) ? value + "T23:59:59Z" : value;
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(utc)) return NaN;
+  const timestamp = Date.parse(utc);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().replace(".000Z", "Z") === utc ? timestamp : NaN;
+}
+
 export function estimateLaunchDepth({ orderUsdc, maxMovePoints, openingYesPercent }) {
   const order = Number(orderUsdc);
   const limit = Number(maxMovePoints);

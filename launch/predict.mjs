@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
-import { assessVaultDepth } from "./depth.mjs";
+import { assessVaultDepth, resolutionDeadline } from "./depth.mjs";
 
 const require = createRequire(import.meta.url);
 const { PmAmmClient, PROTOCOL_DAO } = require("@pm-amm/sdk");
@@ -49,9 +49,8 @@ export async function prepareVault(proposal, wallet) {
     return { vault: address.toBase58(), transaction: null };
   }
   const fundingSeconds = (proposal.depth.fundingHours ?? 24) * 3600;
-  const deadline = /^Deadline: (\d{4}-\d{2}-\d{2})\r?$/m.exec(proposal.rules)?.[1];
-  const end = deadline ? Date.parse(deadline + "T23:59:59Z") / 1000 : null;
-  const marketDurationSecs = end === null ? 86_400 : Math.floor(end - Date.now() / 1000) - fundingSeconds;
+  const end = resolutionDeadline(proposal.rules);
+  const marketDurationSecs = end === null ? 86_400 : Math.floor((end - Date.now()) / 1000) - fundingSeconds;
   if (!Number.isSafeInteger(marketDurationSecs) || marketDurationSecs < 300) {
     throw Object.assign(new Error("The resolution deadline must leave at least five minutes of trading after funding closes"), { status: 400 });
   }

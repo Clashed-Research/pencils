@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
-import { estimateLaunchDepth } from "./depth.mjs";
+import { estimateLaunchDepth, resolutionDeadline } from "./depth.mjs";
 import { checkVault, listLaunchedMarkets, prepareFundingAction, prepareTrade, prepareVault, readPortfolio, readProposalStates, verifyProposalVault } from "./predict.mjs";
 
 const db = new DatabaseSync(process.env.LAUNCH_DB || "launch.sqlite");
@@ -91,6 +91,11 @@ async function readProposal(req) {
   const fundingHours = input.fundingHours === undefined ? 24 : input.fundingHours;
   if (![1, 3, 6, 12, 24, 72, 168].includes(fundingHours)) {
     throw new Error("Choose a supported funding window");
+  }
+  const deadline = resolutionDeadline(rules);
+  if (Number.isNaN(deadline)) throw new Error("Use a valid UTC date and time for the resolution deadline");
+  if (deadline !== null && deadline < Date.now() + (fundingHours * 3600 + 300) * 1000) {
+    throw new Error("The resolution deadline must leave at least five minutes after the funding window");
   }
   return {
     fields: [randomUUID(), question, rules, source.href, new Date().toISOString()],
