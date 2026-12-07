@@ -26,6 +26,7 @@
   let portfolio = null;
   let portfolioError = "";
   let portfolioRequest;
+  let pollVault;
   let connectingWallet = null;
   let walletEventsOff;
   let refreshWalletPicker;
@@ -205,7 +206,7 @@
       if (heading.textContent.startsWith("Backers")) heading.closest(".blk").hidden = true;
     }
     const refund = wrapper.querySelector(".flow > div:last-child span:last-child");
-    if (refund) refund.textContent = "Refund availability depends on the Predict vault’s on-chain state.";
+    if (refund) refund.textContent = "If a vault falls below its on-chain minimum at funding close, or the launch window expires without a launch, connect the wallet that committed and claim your mUSDC here.";
     const share = wrapper.querySelector(".sharebox");
     if (share) {
       const url = new URL(prefix + "/proposals/" + proposal.id, location.origin).href;
@@ -213,7 +214,7 @@
       share.querySelector("[data-copy]").dataset.copy = url;
     }
     const badge = wrapper.querySelector(".pmeta .chip:last-child");
-    panel.innerHTML = '<div class="ctop"><strong>Launch funding</strong><span class="chip">Solana Devnet</span></div><p class="note" role="status"></p><div class="live-actions"></div>';
+    panel.innerHTML = '<div class="ctop"><strong data-vault-heading>Launch funding</strong><span class="chip">Solana Devnet</span></div><p class="note" role="status"></p><div class="live-actions"></div>';
     const status = panel.querySelector("[role=status]");
     const actions = panel.querySelector(".live-actions");
     const targetText = "Funding target: " + proposal.targetUsdc + " mUSDC.";
@@ -247,8 +248,18 @@
       link.textContent = "View confirmed transaction";
       status.append(" ", link);
     }
-    async function update() {
+    let displayedState;
+    async function update(onlyWhenChanged = false) {
       const state = await read(endpoint + "/readiness");
+      const key = state.status + ":" + state.refundOpen;
+      if (onlyWhenChanged && displayedState === key) return;
+      displayedState = key;
+      applyProposalState(proposal, state);
+      const rail = wrapper.querySelector(".rail");
+      if (rail) rail.outerHTML = railHTML(proposal);
+      wrapper.querySelector(".ptitle")?.classList.toggle("inked", state.status === "launched");
+      panel.querySelector("[data-vault-heading]").textContent = state.status === "launched" ? "Market launched" :
+        state.status === "funding" ? "Launch funding" : "Vault status";
       if (badge) badge.textContent = {
         funding: "Funding", ready: "Ready to launch", launched: "Launched", expired: "Expired", shortfall: "Funding closed",
       }[state.status] || "Vault linked";
@@ -285,8 +296,16 @@
           ? "Launch window expired. This vault cannot reopen. Create a new proposal and vault to fund it again."
           : "Funding is closed. Funding or depth requirements were not met."));
       }
-      action("Refresh readiness", update);
+      if (state.refundOpen && BigInt(state.committedUsdcRaw) > 0n) {
+        status.append(" Eligible backers can claim their full commitment.");
+        action("Claim refund", () => submitFunding("refund"));
+      } else if (state.status === "shortfall" && !state.refundOpen) {
+        status.append(" Predict opens refunds if this vault is still unlaunched at " +
+          new Date(state.launchDeadlineTs * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) + ".");
+      }
+      action("Refresh readiness", () => update());
     }
+    pollVault = () => update(true);
     status.textContent = "Checking the confirmed Predict vault…";
     update().catch((error) => {
       status.textContent = error.message;
@@ -302,11 +321,18 @@
   S.lpClaimed = {};
   S.refunded = {};
   S.banner = false;
+  S.draft = null;
+  S.wstep = 1;
   PR.length = 0;
   MK.length = 0;
   let feedError = "";
   const renderMarkets = vMarkets;
   const renderMarketCard = marketCard;
+  const renderLaunchedCard = launchedCard;
+  launchedCard = (proposal) => proposal.live ? `<article class="card">
+    <div class="ctop"><span class="who">Solana Devnet</span>${stChip.launched}</div>
+    <h2 class="q">${esc(proposal.q)}</h2><div class="cfoot"><span>${tradeAmount(String(Math.round(tot(proposal)*1e6)))} mUSDC committed</span>
+    <a class="btn line" href="${prefix}/proposals/${encodeURIComponent(proposal.id)}">View launch</a></div></article>` : renderLaunchedCard(proposal);
   const renderMarketDetail = vMarket;
   const renderNotFound = notFound;
   let directMarket;
@@ -363,17 +389,20 @@
     : renderMarketDetail(market);
   vMarkets = (preset) => {
     const proposals = PR;
-    const launched = new Set(MK.map((market) => market.id));
-    PR = proposals.filter((proposal) => !launched.has(proposal.id));
+    const markets = MK;
+    const launched = new Set(markets.map((market) => market.id));
+    PR = preset === "funding" ? proposals.filter((proposal) => !launched.has(proposal.id) && proposal.status !== "launched") : [];
+    MK = preset === "funding" ? [] : markets.filter((market) =>
+      market.status === "resolved" || market.status === "trading" && market.endsAt > Date.now());
     try {
       return renderMarkets(preset)
-        .replace(/<div><b>[^<]*<\/b>USDC volume<\/div>/, "")
         .replace(">Most traded</option>", ">Default</option>")
         .replace(/<option value="deepest"[^>]*>Deepest<\/option>/, "")
         .replace("Sample markets, creators and numbers for the devnet preview.",
           esc(feedError || "Listings are verified on Solana devnet. Trading uses test funds."));
     } finally {
       PR = proposals;
+      MK = markets;
     }
   };
   const renderHandoff = render;
@@ -424,6 +453,7 @@
     if (event.target.closest("[data-refresh-portfolio]")) loadPortfolio();
   });
   render = function renderLiveDesign() {
+    pollVault = null;
     renderHandoff();
     updateWalletLabel();
     if (!CUR.startsWith("p-")) return;
@@ -437,8 +467,9 @@
   function proposalFromRow(row) {
     const { depth } = row;
     const ruleFields = /^YES: ([\s\S]+?)\r?\nNO: ([\s\S]+?)\r?\nDeadline: (\d{4}-\d{2}-\d{2})\r?\nResolver: ([\s\S]+)$/.exec(row.rules);
-    return {
+    const proposal = {
       id: row.id, q: row.question, by: creatorToken(row.id) ? "you" : "community",
+      live: true,
       topic: "Communities", order: depth.orderUsdc, move: depth.maxMovePoints,
       p0: depth.openingYesPercent / 100, status: "proposed", commits: [], targetUsdc: depth.targetUsdc,
       fundingHours: depth.fundingHours ?? 24,
@@ -446,10 +477,27 @@
       yes: ruleFields?.[1] ?? row.rules, no: ruleFields?.[2] ?? "See the published resolution rules.", src: row.source,
       resolver: ruleFields?.[4] ?? "See the published resolution rules.", dl: ruleFields?.[3] ?? "",
     };
+    if (row.readiness) applyProposalState(proposal, row.readiness);
+    return proposal;
+  }
+
+  function applyProposalState(proposal, state) {
+    proposal.status = { funding: "funding", ready: "closed", launched: "launched", expired: "failed", shortfall: "closed" }[state.status];
+    if (state.refundOpen) proposal.status = "failed";
+    proposal.ready = state.status === "ready";
+    proposal.refundOpen = state.refundOpen;
+    proposal.statusLabel = { funding: "Funding", ready: "Ready to launch", launched: "Launched",
+      expired: "Expired", shortfall: "Funding closed" }[state.status];
+    if (state.refundOpen && BigInt(state.committedUsdcRaw) > 0n) proposal.statusLabel += " · Refunds open";
+    proposal.ends = state.commitEndTs * 1000;
+    proposal.launchedAt = proposal.created;
+    proposal.committedUsdc = Number(state.committedUsdcRaw) / 1e6;
+    proposal.yesUsdc = Number(state.yesUsdcRaw) / 1e6;
+    proposal.commitCount = state.commitCount;
   }
 
   async function refresh() {
-    const rows = (await read(api)).filter((row) => row.depth);
+    const rows = (await read(api + "?readiness=1")).filter((row) => row.depth);
     PR.splice(0, PR.length, ...rows.map(proposalFromRow));
     const hash = location.hash.slice(1);
     if (hash.startsWith("p-") && !P(hash.slice(2))) {
@@ -539,6 +587,7 @@
         addr: row.address, href: row.path, created: row.startsAt * 1000,
         dl: new Date(row.endsAt * 1000).toISOString().slice(0, 10),
         status: row.resolved ? "resolved" : now >= row.endsAt * 1000 ? "ended" : "trading",
+        endsAt: row.endsAt * 1000,
         vol: 0,
       })));
       feedError = "";
@@ -570,6 +619,11 @@
 
   let publishing = false;
   document.addEventListener("click", async (event) => {
+    if (event.target.closest('a[href="#launch-new"]')) {
+      S.draft = null;
+      S.wstep = 1;
+      if (CUR === "launch-new") rerender();
+    }
     const button = event.target.closest("[data-act],[data-connect],[data-trade]");
     if (!button) return;
     const { act, connect, trade, id } = button.dataset;
@@ -602,12 +656,15 @@
     const hash = location.hash.slice(1);
     if (hash.startsWith("p-") && !P(hash.slice(2))) refresh().catch((error) => toast(error.message));
     if (hash === "markets" || hash === "funding") refreshMarkets();
+    if (["launch", "markets", "funding"].includes(hash)) refresh().catch((error) => toast(error.message));
     if (hash === "portfolio") {
       if (connectedWallet) loadPortfolio();
       else restoreWalletSession();
     }
   });
   setInterval(() => {
+    if (!document.hidden && pollVault && CUR.startsWith("p-")) pollVault().catch(() => {});
+    if (!document.hidden && ["launch", "markets", "funding"].includes(CUR)) refresh().catch(() => {});
     if (!document.hidden && (CUR === "markets" || CUR === "funding")) refreshMarkets();
   }, 20_000);
   if (proposalPath && !location.hash) history.replaceState(null, "", "#p-" + proposalPath[1]);

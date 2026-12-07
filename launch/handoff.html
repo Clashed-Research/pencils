@@ -635,11 +635,11 @@ build(saved);
 const M=id=>MK.find(m=>m.id===id),P=id=>PR.find(p=>p.id===id);
 
 /* ================= proposal helpers ================= */
-const tot=p=>p.commits.reduce((s,c)=>s+c.amt,0);
-const yesAmt=p=>p.commits.filter(c=>c.side==='yes').reduce((s,c)=>s+c.amt,0);
+const tot=p=>p.committedUsdc??p.commits.reduce((s,c)=>s+c.amt,0);
+const yesAmt=p=>p.yesUsdc??p.commits.filter(c=>c.side==='yes').reduce((s,c)=>s+c.amt,0);
 const openP=p=>{const t=tot(p);return t>0?clamp(yesAmt(p)/t,.05,.95):p.p0};
 const target=p=>Math.floor(depthTarget(p.order,p.move,p.p0).V);
-function syncStatus(p){if(p.status==='funding'&&p.ends<=Date.now())p.status='closed';return p}
+function syncStatus(p){if(!p.live&&p.status==='funding'&&p.ends<=Date.now())p.status='closed';return p}
 function readiness(p){const t=tot(p),P0=openP(p),need=depthTarget(p.order,p.move,P0),mv=t>0?moveAt(P0,Lfrom(t,P0),p.order)*100:Infinity;
  return{closed:['closed','failed','launched'].includes(p.status),t,P0,minOk:t>=PREDICT_MIN,need:Math.ceil(need.V),depthOk:t>=need.V,mv,ok:t>=PREDICT_MIN&&t>=need.V}}
 const isCreator=p=>p.by==='you'||!!S.asCreator[p.id];
@@ -667,11 +667,11 @@ function resolvedCard(m){const y=m.outcome==='yes';return`<article tabindex="0" 
  <h2 class="q">${hlq(m.q)}</h2><div class="outcome"><span class="stamp ${m.outcome}">Resolved ${y?'YES':'NO'}</span></div>
  <div class="cfoot"><span>By ${esc(m.resolver)}, ${dstr(m.resolvedAt)}</span><span class="r">${vol(m.vol)} vol</span></div></article>`}
 function draftCard(p,ctx){syncStatus(p);const t=tot(p),tg=target(p),pc=Math.min(100,t/tg*100),y=yesAmt(p);
- return`<article tabindex="0" class="card draft" data-go="p-${p.id}"><div class="ctop"><span class="who">${av(p.by,22)}<span>${esc(cr(p.by).name)}</span></span>${stChip[p.status]}</div>
+ return`<article tabindex="0" class="card draft" data-go="p-${p.id}"><div class="ctop"><span class="who">${av(p.by,22)}<span>${esc(cr(p.by).name)}</span></span>${p.statusLabel?`<span class="chip">${esc(p.statusLabel)}</span>`:stChip[p.status]}</div>
  <h2 class="q">${esc(p.q)}</h2>
  <div><div class="meter"><i style="width:${pc}%"></i><b style="left:${Math.min(100,PREDICT_MIN/tg*100)}%" title="Predict minimum"></b></div>
  <div class="mrow"><span><b>${fmt(t)}</b> of ${usdc(tg)}</span><span>${p.status==='funding'?left(p.ends-Date.now()):p.status==='proposed'?'Vault not created':p.status==='closed'?'Window closed':'Window closed'}</span></div></div>
- ${t>0?`<div><div class="split"><i class="y" style="width:${y/t*100}%"></i><i class="n" style="width:${100-y/t*100}%"></i></div><div class="mrow"><span>Opens near <b>${pct(openP(p))}</b> YES</span><span>${p.commits.length} backers</span></div></div>`:''}
+ ${t>0?`<div><div class="split"><i class="y" style="width:${y/t*100}%"></i><i class="n" style="width:${100-y/t*100}%"></i></div><div class="mrow"><span>Seed split <b>${pct(openP(p))}</b> YES</span><span>${p.commitCount??p.commits.length} commitments</span></div></div>`:''}
  <div class="cfoot"><span class="chip">${p.topic}</span><span>Target: ${p.order} USDC moves at most ${p.move} pts</span>${ctx==='buzz'?'<span class="r">On Pencils Launch</span>':''}</div></article>`}
 
 /* ================= charts ================= */
@@ -761,21 +761,18 @@ function topbar(surface,tab){const W=S.wallet?`<button class="wallet" data-act="
  $('#subnav').innerHTML='';$$('.bnav [data-tab]').forEach(a=>a.classList.toggle('on',a.dataset.tab===tab))}
 
 /* ================= BUZZ: markets ================= */
-function vMarkets(preset){if(preset)S.f.status=preset;const f=S.f;const all=[...MK.map(m=>({k:m.status,o:m,c:m.created,v:m.vol,dl:ymd(m.dl),dep:m.status==='trading'?-moveAt(m.p,m.L,20):-99})),...PR.filter(p=>['proposed','funding','closed'].includes(syncStatus(p).status)).map(p=>({k:'funding',o:p,c:p.created,v:tot(p),dl:p.ends||Infinity,dep:-98}))];
+function vMarkets(preset){if(preset)S.f.status=preset;const f=S.f;const all=[...MK.map(m=>({k:m.status,o:m,c:m.created,v:m.vol,dl:ymd(m.dl),dep:m.status==='trading'?-moveAt(m.p,m.L,20):-99})),...PR.filter(p=>syncStatus(p).status!=='launched').map(p=>({k:'funding',o:p,c:p.created,v:tot(p),dl:p.ends||Infinity,dep:-98}))];
  let l=all.filter(x=>(f.status==='all'||x.k===f.status)&&(f.topic==='all'||x.o.topic===f.topic)&&(!f.creator||x.o.by===f.creator)&&(!f.q||x.o.q.toLowerCase().includes(f.q.toLowerCase())));
  const sorts={trending:(a,b)=>(a.k==='resolved')-(b.k==='resolved')||b.v-a.v,newest:(a,b)=>b.c-a.c,deepest:(a,b)=>b.dep-a.dep,ending:(a,b)=>a.dl-b.dl};l.sort(sorts[f.sort]);
  const cnt=k=>all.filter(x=>k==='all'||x.k===k).length;
- const creators=Object.keys(CR).filter(k=>k!=='you'||PR.some(p=>p.by==='you'));
  return`<div class="wrap">
  ${S.banner?`<div class="banner"><span><b>Pencils is now on Solana.</b> Markets and balances from the NEAR version stay on NEAR and don't move over automatically. <button class="u" data-act="near">See what happens to them</button></span><button class="x" data-act="nobanner" aria-label="Dismiss">×</button></div>`:''}
- <div class="ph dhead"><div><h1>Questions with a price on them.</h1><p>Markets launched by creators and communities, funded by backers, traded on Solana.</p></div>
- <div class="stats"><div><b>${cnt('trading')}</b>trading</div><div><b>${cnt('funding')}</b>funding now</div><div><b>${vol(MK.reduce((s,m)=>s+m.vol,0))}</b>USDC volume</div></div></div>
- <div class="fbar"><div class="frow"><div class="pills">${[['all','All'],['trading','Trading'],['funding','Funding'],['resolved','Resolved']].map(([k,lb])=>`<button class="pill ${f.status===k?'on':''}" data-fstatus="${k}">${lb}<span class="n">${cnt(k)}</span></button>`).join('')}</div>
- <label class="search"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#6b6b76" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/></svg><input id="fq" type="search" placeholder="Search markets" value="${esc(f.q)}" autocomplete="off"></label></div>
+ <div class="fbar"><div class="frow">${preset==='funding'?'':`<div class="pills">${[['all','All'],['trading','Trading'],['resolved','Resolved']].map(([k,lb])=>`<button class="pill ${f.status===k?'on':''}" data-fstatus="${k}">${lb}<span class="n">${cnt(k)}</span></button>`).join('')}</div>`}
+ <label class="search"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#6b6b76" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/></svg><input id="fq" type="search" placeholder="${preset==='funding'?'Search proposals':'Search markets'}" value="${esc(f.q)}" autocomplete="off"></label></div>
  <div class="frow"><div class="pills">${['all',...TOPICS].map(t=>`<button class="pill ${f.topic===t?'on':''}" data-ftopic="${t}">${t==='all'?'All topics':t}</button>`).join('')}</div>
  <select id="fsort" aria-label="Sort" style="height:36px;border:1px solid var(--line);border-radius:10px;padding:0 10px;background:#fff;font-size:14px">${[['trending','Most traded'],['newest','Newest'],['deepest','Deepest'],['ending','Ending soon']].map(([k,lb])=>`<option value="${k}" ${f.sort===k?'selected':''}>${lb}</option>`).join('')}</select></div>
- <div class="creators">${creators.map(k=>`<button class="cbtn ${f.creator===k?'on':''}" data-fcreator="${k}">${av(k,28)}${esc(cr(k).name)} <small>${cr(k).kind}</small></button>`).join('')}</div></div>
- <div class="cgrid">${l.length?l.map(x=>x.k==='funding'?draftCard(x.o,'buzz'):marketCard(x.o)).join(''):`<div class="empty" style="grid-column:1/-1"><h3>No markets match</h3><p>Try another topic or creator, or start one yourself.</p><a class="btn dark" href="#launch-new">Create market</a></div>`}</div>
+ </div>
+ <div class="cgrid">${l.length?l.map(x=>x.k==='funding'?draftCard(x.o,'buzz'):marketCard(x.o)).join(''):`<div class="empty" style="grid-column:1/-1"><h3>No ${preset==='funding'?'proposals':'markets'} match</h3><a class="btn dark" href="#launch-new">Create market</a></div>`}</div>
  <p class="note">Sample markets, creators and numbers for the devnet preview.</p></div>`}
 
 /* ================= BUZZ: market ================= */
@@ -842,8 +839,8 @@ function calcHTML(id,o,showUse){const r=depthTarget(o.order,o.move,o.p0/100);ret
 function wireCalc(id,o,onchange){const box=$('#'+id);if(!box)return;const upd=()=>{const r=depthTarget(o.order,o.move,o.p0/100);$('[data-out=v]',box).innerHTML=`${fmt(Math.floor(r.V))}<small>USDC</small>`;$('[data-out=s]',box).textContent=`Enough for a ${o.order} USDC buy on either side to move a ${o.p0}% market by at most ${o.move} points.`;$('[data-out=l]',box).textContent=`Pool liquidity parameter L = ${fmt(r.L,1)}. A model estimate for opening conditions.`;const ch=$('[data-out=chart]',box);depthChart(ch,{P:o.p0/100,L:r.L,order:o.order,move:o.move});onchange&&onchange()};
  box.addEventListener('input',e=>{const k=e.target.dataset.c;if(!k)return;let v=parseFloat(e.target.value);if(!isFinite(v))return;const lim={order:[1,1000],move:[.5,30],p0:[5,95]}[k];v=clamp(v,lim[0],lim[1]);o[k]=v;$$(`[data-c=${k}]`,box).forEach(i=>{if(i!==e.target)i.value=v});upd();save()});
  const ch=$('[data-out=chart]',box);fig(ch,()=>{const r=depthTarget(o.order,o.move,o.p0/100);depthChart(ch,{P:o.p0/100,L:r.L,order:o.order,move:o.move})})}
-function vLaunch(){PR.forEach(syncStatus);const groups={funding:PR.filter(p=>p.status==='funding'||p.status==='proposed'),closed:PR.filter(p=>p.status==='closed'),launched:PR.filter(p=>p.status==='launched').sort((a,b)=>b.launchedAt-a.launchedAt),failed:PR.filter(p=>p.status==='failed')};
- const lab={funding:'Funding now',closed:'Ready for check',launched:'Launched',failed:'Refunds open'};const g=groups[S.ltab]||[];
+function vLaunch(){PR.forEach(syncStatus);const groups={funding:PR.filter(p=>p.status==='funding'),closed:PR.filter(p=>p.status==='closed'&&(!p.live||p.ready)),launched:PR.filter(p=>p.status==='launched').sort((a,b)=>b.launchedAt-a.launchedAt),failed:PR.filter(p=>p.status==='failed'&&(!p.live||p.refundOpen&&tot(p)>0)),proposed:PR.filter(p=>p.status==='proposed')};
+ const lab={funding:'Funding now',closed:'Ready to launch',launched:'Launched',failed:'Refunds open',proposed:'Needs vault'};const g=groups[S.ltab]||[];
  return`<div class="wrap"><section class="lh"><div>
  <h1>Fund a market before it opens.</h1>
  <p>Pencils Launch turns a question into a funded prediction market on Solana. Set the depth it needs, let backers pool USDC, and open it on Predict's pm-AMM once it's ready.</p>
@@ -887,7 +884,7 @@ function vProposal(p){syncStatus(p);const t=tot(p),tg=target(p),y=yesAmt(p),R=re
  if(p.status==='closed'){action=R.ok?(creator?`<button class="btn dark block lg" data-act="launch" data-id="${p.id}">Sign launch transaction</button><p class="note">Opens the market on Predict at ${pct(R.P0)} YES with ${usdc(R.t)} of liquidity.</p>`:`<p class="muted" style="margin:0;font-size:14px">Both checks pass. Waiting for ${esc(cr(p.by).name)} to sign the launch.</p>`)
   :(creator?`<button class="btn dark block lg" data-act="fail" data-id="${p.id}">Open refunds</button><p class="note">The proposal can't launch as funded. Opening refunds lets every backer take their USDC back.</p>`:`<p class="muted" style="margin:0;font-size:14px">This proposal doesn't meet its launch checks yet.</p>`)}
  if(p.status==='failed')action=mc>0?(S.refunded[p.id]?'<span class="chip">You were refunded</span>':`<button class="btn dark block lg" data-act="refund" data-id="${p.id}">Refund ${usdc(mc)}</button><p class="note">Returns your full commitment from the vault.</p>`):'<p class="muted" style="margin:0;font-size:14px">Refunds are open for everyone who committed.</p>';
- if(launched)action=`<div class="addr" style="margin-top:0"><div><small>Market address on Solana</small><span class="mono">${m.addr}</span></div><button class="copy" data-copy="${m.addr}">Copy</button></div>
+ if(launched&&m)action=`<div class="addr" style="margin-top:0"><div><small>Market address on Solana</small><span class="mono">${m.addr}</span></div><button class="copy" data-copy="${m.addr}">Copy</button></div>
   <a class="btn yes block lg" href="#m-${m.id}">Trade on Pencils.buzz</a>${mc>0?(S.lpClaimed[p.id]?'<p class="note">You claimed your LP shares.</p>':`<button class="btn line block" style="margin-top:8px" data-act="claimlp" data-id="${p.id}">Claim LP shares for your ${usdc(mc)}</button>`):''}`;
  const flowCur=mc>0?(launched?2:p.status==='failed'?3:1):0;
  return`<div class="wrap">${railHTML(p)}
@@ -995,7 +992,7 @@ function route(){const h=location.hash.slice(1)||'home';const sf=surfaceOf(h);
  if(SURF&&sf!==SURF&&!RM){if(busy)return;busy=true;const c=$('#curtain');c.classList.toggle('lt',sf==='launch');$('#cw').innerHTML=sf==='launch'?LOGO_W+'<span>Pencils Launch</span>':LOGO_W+'<span>Pencils.buzz</span>';if(sf==='home')$('#cw').innerHTML=LOGO_W+'<span>Pencils</span>';
   c.classList.add('in');c.classList.remove('out');setTimeout(()=>{apply(h,sf);c.classList.remove('in');c.classList.add('out');setTimeout(()=>{c.classList.remove('out');busy=false;const now=location.hash.slice(1)||'home';if(now!==h)route()},650)},620)}
  else apply(h,sf)}
-function apply(h,sf){const changedSurf=sf!==SURF;SURF=sf;document.body.dataset.surface=sf;closeSheet();
+function apply(h,sf){if(CUR==='launch-new'&&h!=='launch-new'){S.draft=null;S.wstep=1}const changedSurf=sf!==SURF;SURF=sf;document.body.dataset.surface=sf;closeSheet();
  if(sf==='home'){$('#app').hidden=true;$('#landing').hidden=false;window.scrollTo(0,0);window.landingOn&&window.landingOn();CUR=h;return}
  window.landingOff&&window.landingOff();$('#landing').hidden=true;$('#app').hidden=false;
  const doit=()=>{CUR=h;render();window.scrollTo(0,0)};

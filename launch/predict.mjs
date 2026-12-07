@@ -107,6 +107,24 @@ export async function checkVault(proposal, address) {
   };
 }
 
+export async function readProposalStates(proposals) {
+  const linked = proposals.filter(({ vault, depth }) => vault && depth);
+  if (!linked.length) return proposals;
+  const { client, mint } = predictClient();
+  const [vaults, slot] = await Promise.all([
+    client.accounts.commitmentVault.fetchMultiple(linked.map(({ vault }) => parseAddress(vault))),
+    connection.getSlot(),
+  ]);
+  const chainTime = await connection.getBlockTime(slot);
+  if (chainTime === null) throw new Error("Devnet time is unavailable");
+  const states = new Map(linked.map((proposal, index) => {
+    const vault = vaults[index];
+    return [proposal.id, vault?.collateralMint.equals(mint) && vaultName(vault) === proposal.question
+      ? assessVaultDepth(proposal, vault, chainTime) : null];
+  }));
+  return proposals.map((proposal) => ({ ...proposal, readiness: states.get(proposal.id) ?? null }));
+}
+
 export async function prepareTrade(proposal, { wallet, side, mode, amount }) {
   if (!["yes", "no"].includes(side) || !["buy", "sell"].includes(mode) ||
       typeof amount !== "string" || !/^\d{1,6}(\.\d{1,6})?$/.test(amount)) {
@@ -265,10 +283,25 @@ export async function prepareFundingAction(proposal, { wallet, action, side, amo
       ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }),
       await client.ix.launchVaultMarket({ payer: signer, vault, marketId: vaultId(proposal) }),
     );
+  } else if (action === "refund") {
+    if (!state.refundOpen) throw Object.assign(new Error("Predict has not opened refunds for this vault"), { status: 409 });
+    const position = await client.fetchCommitPosition(vault, signer);
+    if (!position || position.yesAmount.isZero() && position.noAmount.isZero()) {
+      throw Object.assign(new Error("This wallet has no commitment in this vault"), { status: 404 });
+    }
+    if (position.claimed) throw Object.assign(new Error("This wallet already claimed its commitment"), { status: 409 });
+    instructions.push(
+      createAssociatedTokenAccountIdempotentInstruction(signer, getAssociatedTokenAddressSync(mint, signer), signer, mint),
+      await client.ix.refundCommit({ signer, vault }),
+    );
   } else {
-    throw Object.assign(new Error("Choose commit or launch"), { status: 400 });
+    throw Object.assign(new Error("Choose commit, launch or refund"), { status: 400 });
   }
   const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
   const transaction = new Transaction({ feePayer: signer, recentBlockhash: blockhash }).add(...instructions);
+  if (action === "refund") {
+    const preview = await connection.simulateTransaction(new VersionedTransaction(transaction.compileMessage()), { sigVerify: false });
+    if (preview.value.err) throw Object.assign(new Error("Predict could not verify this refund. Check your devnet SOL balance and try again."), { status: 422 });
+  }
   return { blockhash, lastValidBlockHeight, transaction: transaction.serialize({ requireAllSignatures: false }).toString("base64") };
 }

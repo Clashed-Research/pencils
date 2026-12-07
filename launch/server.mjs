@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { estimateLaunchDepth } from "./depth.mjs";
-import { checkVault, listLaunchedMarkets, prepareFundingAction, prepareTrade, prepareVault, readPortfolio, verifyProposalVault } from "./predict.mjs";
+import { checkVault, listLaunchedMarkets, prepareFundingAction, prepareTrade, prepareVault, readPortfolio, readProposalStates, verifyProposalVault } from "./predict.mjs";
 
 const db = new DatabaseSync(process.env.LAUNCH_DB || "launch.sqlite");
 db.exec(`CREATE TABLE IF NOT EXISTS proposals (
@@ -120,7 +120,15 @@ createServer(async (req, res) => {
     }
   }
   if (path === "/api/v1/proposals") {
-    if (req.method === "GET") return json(res, 200, list.all().map(withDepth));
+    if (req.method === "GET") {
+      const proposals = list.all().map(withDepth);
+      if (searchParams.get("readiness") !== "1") return json(res, 200, proposals);
+      try {
+        return json(res, 200, await readProposalStates(proposals));
+      } catch {
+        return json(res, 503, { error: "Solana vault status is temporarily unavailable" });
+      }
+    }
     if (req.method === "POST") {
       let proposal;
       try {
