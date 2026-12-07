@@ -195,7 +195,8 @@
       actions.append(button);
     }
     if (!proposal.vault) {
-      status.textContent = targetText + " Funding opens when the creator signs to create the Predict vault.";
+      status.textContent = targetText + " Backers have " + fundingWindowLabel(proposal.fundingHours)
+        + " after the vault is created to commit. This window is fixed on-chain.";
       if (creatorToken(proposal.id)) action("Create vault with wallet", () => createLiveVault(proposal.id));
       return;
     }
@@ -223,7 +224,9 @@
         : targetText);
       actions.replaceChildren();
       if (state.status === "funding") {
-        status.append(" Funding closes " + new Date(state.commitEndTs * 1000).toLocaleString() + ".");
+        status.append(" Funding closes " + new Date(state.commitEndTs * 1000).toLocaleString(undefined, {
+          dateStyle: "medium", timeStyle: "long",
+        }) + ".");
         const amount = document.createElement("input");
         amount.type = "number"; amount.min = "1"; amount.step = "0.000001"; amount.value = "10";
         amount.setAttribute("aria-label", "Commitment in mUSDC");
@@ -244,7 +247,9 @@
         link.textContent = "Open market on Pencils.buzz";
         actions.append(link);
       } else {
-        status.append(" " + (state.status === "expired" ? "Launch window expired." : "Funding or depth requirements were not met."));
+        status.append(" " + (state.status === "expired"
+          ? "Launch window expired. This vault cannot reopen. Create a new proposal and vault to fund it again."
+          : "Funding is closed. Funding or depth requirements were not met."));
       }
       action("Refresh readiness", update);
     }
@@ -316,6 +321,7 @@
       id: row.id, q: row.question, by: creatorToken(row.id) ? "you" : "community",
       topic: "Communities", order: depth.orderUsdc, move: depth.maxMovePoints,
       p0: depth.openingYesPercent / 100, status: "proposed", commits: [], targetUsdc: depth.targetUsdc,
+      fundingHours: depth.fundingHours ?? 24,
       ends: 0, created: Date.parse(row.created_at), vault: row.vault,
       yes: ruleFields?.[1] ?? row.rules, no: ruleFields?.[2] ?? "See the published resolution rules.", src: row.source,
       resolver: ruleFields?.[4] ?? "See the published resolution rules.", dl: ruleFields?.[3] ?? "",
@@ -361,6 +367,7 @@
         question: draft.q,
         rules: `YES: ${draft.yes}\nNO: ${draft.no}\nDeadline: ${draft.dl}\nResolver: ${draft.resolver}`,
         source: draft.src, orderUsdc: draft.order, maxMovePoints: draft.move, openingYesPercent: draft.p0,
+        fundingHours: Math.round((draft.win ?? 1) * 24),
       }),
     });
     localStorage.setItem("launch-owner:" + row.id, row.creatorToken);

@@ -81,9 +81,13 @@ async function readProposal(req) {
   if (!["http:", "https:"].includes(source.protocol) || source.username || source.password) {
     throw new Error("Use a public HTTP or HTTPS evidence link");
   }
+  const fundingHours = input.fundingHours === undefined ? 24 : input.fundingHours;
+  if (![1, 3, 6, 12, 24, 72, 168].includes(fundingHours)) {
+    throw new Error("Choose a supported funding window");
+  }
   return {
     fields: [randomUUID(), question, rules, source.href, new Date().toISOString()],
-    depth: estimateLaunchDepth(input),
+    depth: { ...estimateLaunchDepth(input), fundingHours },
   };
 }
 

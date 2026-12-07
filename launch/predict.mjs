@@ -48,7 +48,7 @@ export async function prepareVault(proposal, wallet) {
     return { vault: address.toBase58(), transaction: null };
   }
   const instruction = await client.ix.initializeVault({
-    authority, vaultId: id, name: proposal.question, commitDurationSecs: 300,
+    authority, vaultId: id, name: proposal.question, commitDurationSecs: (proposal.depth.fundingHours ?? 24) * 3600,
     marketDurationSecs: 3600, minTotal: proposal.depth.targetUsdc * 1_000_000,
   });
   const { blockhash } = await connection.getLatestBlockhash();
