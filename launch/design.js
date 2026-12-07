@@ -8,6 +8,7 @@
   const css = document.createElement("style");
   css.textContent = "details.demo{display:none!important} .chain-switch{position:fixed;right:12px;bottom:12px;z-index:80;display:flex;gap:.6rem;align-items:center;border:1px solid #d5d5de;border-radius:999px;padding:.45rem .75rem;background:#fff;color:#17171c;font:600 13px Geist,system-ui,sans-serif;box-shadow:0 3px 12px #17171c22}.chain-switch a{color:#2b3cff;text-decoration:underline}";
   document.head.append(css);
+  css.textContent += ".live-actions{display:grid;gap:.6rem}.live-actions select{width:100%;padding:.65rem;border:1px solid var(--line);border-radius:10px;background:white}";
   const switcher = document.createElement("nav");
   switcher.className = "chain-switch";
   switcher.setAttribute("aria-label", "Network");
@@ -32,6 +33,7 @@
   const creatorToken = (id) => localStorage.getItem("launch-owner:" + id);
   let connectedWallet = null;
   let connectingWallet = null;
+  const proposalPath = location.pathname.match(/\/proposals\/([a-f0-9-]+)$/);
   function updateWalletLabel() {
     document.querySelectorAll("button.wallet[data-act='wallet']").forEach((button) => {
       button.textContent = connectedWallet ? shortA(connectedWallet.address) : "Connect wallet";
@@ -67,17 +69,110 @@
     };
     const endpoint = api + "/" + encodeURIComponent(id) + "/vault/";
     const prepared = await read(endpoint + "prepare", options);
-    if (prepared.transaction) {
-      const { Connection, Transaction } = await import("https://esm.sh/@solana/web3.js@1.98.4");
-      const connection = new Connection("https://api.devnet.solana.com", "confirmed");
-      const bytes = Uint8Array.from(atob(prepared.transaction), (character) => character.charCodeAt(0));
-      const signed = await provider.signTransaction(Transaction.from(bytes));
-      const signature = await connection.sendRawTransaction(signed.serialize());
-      const confirmation = await connection.confirmTransaction(signature, "confirmed");
-      if (confirmation.value.err) throw new Error("Solana devnet rejected the vault transaction");
-    }
+    if (prepared.transaction) await signDevnet(provider, prepared);
     await read(endpoint + "link", options);
-    location.assign(prefix + "/proposals/" + encodeURIComponent(id));
+    await refresh();
+  }
+  async function signDevnet(provider, prepared) {
+    const { Connection, Transaction } = await import("https://esm.sh/@solana/web3.js@1.98.4");
+    const connection = new Connection("https://api.devnet.solana.com", "confirmed");
+    const bytes = Uint8Array.from(atob(prepared.transaction), (character) => character.charCodeAt(0));
+    const signed = await provider.signTransaction(Transaction.from(bytes));
+    const signature = await connection.sendRawTransaction(signed.serialize());
+    const confirmation = await connection.confirmTransaction(prepared.blockhash ? {
+      signature, blockhash: prepared.blockhash, lastValidBlockHeight: prepared.lastValidBlockHeight,
+    } : signature, "confirmed");
+    if (confirmation.value.err) throw new Error("Solana Devnet rejected the transaction");
+    return signature;
+  }
+  function proposalPanel(wrapper, proposal) {
+    const panel = wrapper.querySelector(".pr aside .panel");
+    if (!panel) return;
+    for (const heading of wrapper.querySelectorAll(".blk h3")) {
+      if (heading.textContent.startsWith("Backers")) heading.closest(".blk").hidden = true;
+    }
+    const refund = wrapper.querySelector(".flow > div:last-child span:last-child");
+    if (refund) refund.textContent = "Refund availability depends on the Predict vault’s on-chain state.";
+    const share = wrapper.querySelector(".sharebox");
+    if (share) {
+      const url = new URL(prefix + "/proposals/" + proposal.id, location.origin).href;
+      share.querySelector(".u").textContent = url;
+      share.querySelector("[data-copy]").dataset.copy = url;
+    }
+    const badge = wrapper.querySelector(".pmeta .chip:last-child");
+    panel.innerHTML = '<div class="ctop"><strong>Launch funding</strong><span class="chip">Solana Devnet</span></div><p class="note" role="status"></p><div class="live-actions"></div>';
+    const status = panel.querySelector("[role=status]");
+    const actions = panel.querySelector(".live-actions");
+    const targetText = "Funding target: " + proposal.targetUsdc + " mUSDC.";
+    function action(label, perform) {
+      const button = document.createElement("button");
+      button.className = "btn dark block lg";
+      button.textContent = label;
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try { await perform(); } catch (error) { status.textContent = error.message; }
+        finally { button.disabled = false; }
+      });
+      actions.append(button);
+    }
+    if (!proposal.vault) {
+      status.textContent = targetText + " Funding opens when the creator signs to create the Predict vault.";
+      if (creatorToken(proposal.id)) action("Create vault with wallet", () => createLiveVault(proposal.id));
+      return;
+    }
+    const endpoint = api + "/" + encodeURIComponent(proposal.id);
+    async function submitFunding(actionName, fields = {}) {
+      const { address, provider } = await connectLiveWallet();
+      const prepared = await read(endpoint + "/funding", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: actionName, wallet: address, ...fields }) });
+      const signature = await signDevnet(provider, prepared);
+      await update();
+      const link = document.createElement("a");
+      link.href = "https://explorer.solana.com/tx/" + encodeURIComponent(signature) + "?cluster=devnet";
+      link.textContent = "View confirmed transaction";
+      status.append(" ", link);
+    }
+    async function update() {
+      const state = await read(endpoint + "/readiness");
+      if (badge) badge.textContent = {
+        funding: "Funding", ready: "Ready to launch", launched: "Launched", expired: "Expired", shortfall: "Funding closed",
+      }[state.status] || "Vault linked";
+      const committed = (Number(state.committedUsdcRaw) / 1e6).toLocaleString();
+      status.textContent = committed + " mUSDC committed. " + (state.estimate
+        ? "Depth target at the current split: " + state.estimate.targetUsdc + " mUSDC."
+        : targetText);
+      actions.replaceChildren();
+      if (state.status === "funding") {
+        status.append(" Funding closes " + new Date(state.commitEndTs * 1000).toLocaleString() + ".");
+        const amount = document.createElement("input");
+        amount.type = "number"; amount.min = "1"; amount.step = "0.000001"; amount.value = "10";
+        amount.setAttribute("aria-label", "Commitment in mUSDC");
+        const side = document.createElement("select");
+        side.setAttribute("aria-label", "Opening price contribution");
+        side.add(new Option("Seed YES", "yes")); side.add(new Option("Seed NO", "no"));
+        const amountField = document.createElement("label");
+        amountField.className = "amt";
+        amountField.append(amount, Object.assign(document.createElement("span"), { textContent: "mUSDC" }));
+        actions.append(amountField, side);
+        action("Commit liquidity", () => submitFunding("commit", { amount: amount.value, side: side.value }));
+      } else if (state.status === "ready") {
+        action("Launch funded market", () => submitFunding("launch"));
+      } else if (state.status === "launched" && state.market) {
+        const link = document.createElement("a");
+        link.className = "btn yes block lg";
+        link.href = "/solana/market/" + encodeURIComponent(proposal.id);
+        link.textContent = "Open market on Pencils.buzz";
+        actions.append(link);
+      } else {
+        status.append(" " + (state.status === "expired" ? "Launch window expired." : "Funding or depth requirements were not met."));
+      }
+      action("Refresh readiness", update);
+    }
+    status.textContent = "Checking the confirmed Predict vault…";
+    update().catch((error) => {
+      status.textContent = error.message;
+      action("Retry readiness check", update);
+    });
   }
   CR.community = { name: "Pencils creator", handle: "Creator", kind: "Creator", color: "#2b3cff" };
   S.wallet = null;
@@ -130,23 +225,20 @@
     const proposal = P(CUR.slice(2));
     const wrapper = document.querySelector("#app .wrap") || document.querySelector(".wrap");
     if (!proposal || !wrapper) return;
-    const walletLink = document.createElement("a");
-    walletLink.className = "btn line";
-    walletLink.href = prefix + "/proposals/" + encodeURIComponent(proposal.id);
-    walletLink.textContent = "Open live devnet funding and readiness";
-    wrapper.prepend(walletLink);
+    proposalPanel(wrapper, proposal);
   };
   rerender();
 
   function proposalFromRow(row) {
     const { depth } = row;
+    const ruleFields = /^YES: ([\s\S]+?)\r?\nNO: ([\s\S]+?)\r?\nDeadline: (\d{4}-\d{2}-\d{2})\r?\nResolver: ([\s\S]+)$/.exec(row.rules);
     return {
       id: row.id, q: row.question, by: creatorToken(row.id) ? "you" : "community",
       topic: "Communities", order: depth.orderUsdc, move: depth.maxMovePoints,
-      p0: depth.openingYesPercent / 100, status: "proposed", commits: [],
+      p0: depth.openingYesPercent / 100, status: "proposed", commits: [], targetUsdc: depth.targetUsdc,
       ends: 0, created: Date.parse(row.created_at), vault: row.vault,
-      yes: row.rules, no: "See the published resolution rules.", src: row.source,
-      resolver: "See the published resolution rules.", dl: "",
+      yes: ruleFields?.[1] ?? row.rules, no: ruleFields?.[2] ?? "See the published resolution rules.", src: row.source,
+      resolver: ruleFields?.[4] ?? "See the published resolution rules.", dl: ruleFields?.[3] ?? "",
     };
   }
 
@@ -237,7 +329,8 @@
   setInterval(() => {
     if (!document.hidden && (CUR === "markets" || CUR === "funding")) refreshMarkets();
   }, 20_000);
-  if (!location.hash && isLaunchEntry) history.replaceState(null, "", "#launch");
+  if (proposalPath && !location.hash) history.replaceState(null, "", "#p-" + proposalPath[1]);
+  else if (!location.hash && isLaunchEntry) history.replaceState(null, "", "#launch");
   route();
   refresh().catch((error) => toast(error.message));
   if (location.hash === "#markets" || location.hash === "#funding") refreshMarkets();

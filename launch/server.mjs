@@ -50,6 +50,7 @@ const designAnchor = /route\(\);\r?\n}\r?\n\r?\n<\/script>/;
 if (!designAnchor.test(handoffSource)) throw new Error("Pencils handoff script boundary not found");
 const handoff = handoffSource
   .replace("dep:m.status==='trading'?", "dep:!m.confirmed&&m.status==='trading'?")
+  .replace("const target=p=>Math.floor(depthTarget(p.order,p.move,p.p0).V);", "const target=p=>p.targetUsdc??Math.floor(depthTarget(p.order,p.move,p.p0).V);")
   .replace(designAnchor, () => `route();\n${designScript}\n}\n</script>`);
 const marketPage = await readFile(new URL("./market.html", import.meta.url));
 
@@ -95,7 +96,7 @@ createServer(async (req, res) => {
       return json(res, 503, { error: "Solana market listings are temporarily unavailable" });
     }
   }
-  if (req.method === "GET" && (path === "/" || path === "/design")) {
+  if (req.method === "GET" && (path === "/" || path === "/design" || /^\/proposals\/[a-f0-9-]+$/.test(path))) {
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff" });
     return res.end(handoff);
   }
@@ -192,7 +193,7 @@ createServer(async (req, res) => {
       return json(res, error.status || 502, { error: error.status ? error.message : "Unable to read the devnet vault" });
     }
   }
-  if (req.method === "GET" && (path === "/classic" || /^\/proposals\/[a-f0-9-]+$/.test(path))) {
+  if (req.method === "GET" && path === "/classic") {
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff" });
     return res.end(page);
   }
