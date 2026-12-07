@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assessVaultDepth, estimateLaunchDepth, resolutionDeadline } from "./depth.mjs";
+import { assessVaultDepth, estimateLaunchDepth, fundingWindowMinutes, resolutionDeadline } from "./depth.mjs";
 
 const proposal = { depth: { orderUsdc: 3, maxMovePoints: 5, openingYesPercent: 50 } };
 const raw = (amount) => BigInt(amount) * 1_000_000n;
+test("short funding windows preserve exact minutes alongside existing hour settings", () => {
+  for (const minutes of [5, 15, 30]) assert.equal(fundingWindowMinutes({ fundingMinutes: minutes }), minutes);
+  assert.equal(fundingWindowMinutes({ fundingHours: 6 }), 360);
+  assert.equal(fundingWindowMinutes({}), 1440);
+  assert.throws(() => fundingWindowMinutes({ fundingMinutes: 6 }));
+});
 function vault(yes, no, fields = {}) {
   return {
     yesTotal: raw(yes), noTotal: raw(no), minTotal: raw(18), commitCount: 2,

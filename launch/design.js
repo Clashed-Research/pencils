@@ -245,7 +245,7 @@
       actions.append(button);
     }
     if (!proposal.vault) {
-      status.textContent = targetText + " Backers have " + fundingWindowLabel(proposal.fundingHours)
+      status.textContent = targetText + " Backers have " + fundingWindowLabel(proposal.fundingMinutes)
         + " after the vault is created to commit. This proposal is private to this browser until the vault is confirmed.";
       if (creatorToken(proposal.id)) {
         action("Create vault with wallet", () => createLiveVault(proposal.id));
@@ -579,7 +579,7 @@
       live: true,
       topic: "Communities", order: depth.orderUsdc, move: depth.maxMovePoints,
       p0: depth.openingYesPercent / 100, status: "proposed", commits: [], targetUsdc: depth.targetUsdc,
-      fundingHours: depth.fundingHours ?? 24,
+      fundingMinutes: depth.fundingMinutes ?? (depth.fundingHours ?? 24) * 60,
       ends: 0, created: Date.parse(row.created_at), vault: row.vault,
       yes: ruleFields?.[1] ?? row.rules, no: ruleFields?.[2] ?? "See the published resolution rules.", src: row.source,
       resolver: ruleFields?.[4] ?? "See the published resolution rules.", dl: ruleFields?.[3] ?? "",
@@ -752,7 +752,7 @@
         rules: `YES: ${draft.yes}\nNO: ${draft.no}\nDeadline: ${draft.dl}:00Z\nResolver: ${draft.resolver}` +
           (notes ? "\nAdditional rules or disclaimer: " + notes : ""),
         source: draft.src, orderUsdc: draft.order, maxMovePoints: draft.move, openingYesPercent: draft.p0,
-        fundingHours: Math.round((draft.win ?? 1) * 24),
+        fundingMinutes: Math.round((draft.win ?? 1) * 1440),
       }),
     });
     localStorage.setItem("launch-owner:" + row.id, row.creatorToken);

@@ -931,7 +931,7 @@ function vProposal(p){syncStatus(p);const t=tot(p),tg=target(p),y=yesAmt(p),R=re
  </div></aside></div></div>`}
 
 /* ================= LAUNCH: new proposal ================= */
-function fundingWindowLabel(hours){return hours>24?hours/24+' days':hours===1?'1 hour':hours+' hours'}
+function fundingWindowLabel(minutes){return minutes<60?minutes+' minutes':minutes>1440?minutes/1440+' days':minutes===60?'1 hour':minutes/60+' hours'}
 const blankDraft=()=>({q:'',yes:'',no:'',src:'',dl:'',resolver:'',notes:'',topic:'Crypto',order:S.calc.order,move:S.calc.move,p0:S.calc.p0,win:1});
 function deadlineLabel(value){if(!value)return'';if(/^\d{4}-\d{2}-\d{2}$/.test(value))return dstr(ymd(value));return value.slice(0,10)+' at '+value.slice(11,16)+' UTC'}
 function qchecks(d){return[['Ends with a question mark',/\?\s*$/.test(d.q)&&d.q.trim().length>=15],['Has a deadline',/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(d.dl)&&Date.parse(d.dl+'Z')>Date.now()],['Source is a link',/^https?:\/\/\S+\.\S+/.test(d.src)],['YES and NO both defined',d.yes.trim().length>=10&&d.no.trim().length>=10],['Resolver named',d.resolver.trim().length>=2]]}
@@ -950,7 +950,7 @@ function vNew(){if(!S.draft)S.draft=blankDraft();const d=S.draft,st=S.wstep;cons
   <div class="field"><label for="dnotes">Additional rules or disclaimer (optional)</label><textarea id="dnotes" data-d="notes" maxlength="500" placeholder="Describe edge cases, source fallbacks, or other conditions.">${esc(d.notes??'')}</textarea></div>
   <div class="wnav"><a class="btn line" href="#launch">Cancel</a><button class="btn dark" data-wstep="2" ${ok1?'':'disabled'}>Next: liquidity target</button></div></div>`;
  if(st===2)body=`${calcHTML('newCalc',d,false)}
-  <div class="formcard" style="margin-top:14px"><div class="flabel">Funding window</div><div class="row" style="display:flex;flex-wrap:wrap;gap:8px">${[1,3,6,12,24,72,168].map(hours=>`<button class="btn ${Math.round(d.win*24)===hours?'dark':'line'}" data-win="${hours/24}">${fundingWindowLabel(hours)}</button>`).join('')}</div>
+  <div class="formcard" style="margin-top:14px"><div class="flabel">Funding window</div><div class="row" style="display:flex;flex-wrap:wrap;gap:8px">${[5,15,30,60,180,360,720,1440,4320,10080].map(minutes=>`<button class="btn ${Math.round(d.win*1440)===minutes?'dark':'line'}" data-win="${minutes/1440}">${fundingWindowLabel(minutes)}</button>`).join('')}</div>
   <p class="note">Funding starts when you create the vault. This window is fixed on-chain and is separate from the resolution deadline.</p>
   <p class="note">After the window closes, Pencils checks Predict's minimum (${PREDICT_MIN} USDC on devnet) and recalculates this target with the real size and split of commitments.</p>
   <div class="wnav"><button class="btn line" data-wstep="1">Back</button><button class="btn dark" data-wstep="3">Next: review</button></div></div>`;
@@ -958,7 +958,7 @@ function vNew(){if(!S.draft)S.draft=blankDraft();const d=S.draft,st=S.wstep;cons
   <div><dt>Question</dt><dd style="font-family:var(--serif);font-size:21px;line-height:1.2">${esc(d.q)}</dd></div><div><dt>Resolves YES if</dt><dd>${esc(d.yes)}</dd></div><div><dt>Resolves NO if</dt><dd>${esc(d.no)}</dd></div>
   <div><dt>Source</dt><dd>${esc(d.src)}</dd></div><div><dt>Deadline</dt><dd>${esc(deadlineLabel(d.dl))}</dd></div><div><dt>Resolver</dt><dd>${esc(d.resolver)}</dd></div>
   ${d.notes?.trim()?`<div><dt>Additional rules or disclaimer</dt><dd style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(d.notes.trim())}</dd></div>`:''}
-  <div><dt>Depth target</dt><dd>${d.order} USDC buy moves at most ${d.move} pts from ${d.p0}%</dd></div><div><dt>Funding target</dt><dd><b>${usdc(tg)}</b></dd></div><div><dt>Funding window</dt><dd>${fundingWindowLabel(Math.round(d.win*24))} after the vault is created</dd></div></dl>
+  <div><dt>Depth target</dt><dd>${d.order} USDC buy moves at most ${d.move} pts from ${d.p0}%</dd></div><div><dt>Funding target</dt><dd><b>${usdc(tg)}</b></dd></div><div><dt>Funding window</dt><dd>${fundingWindowLabel(Math.round(d.win*1440))} after the vault is created</dd></div></dl>
   <p class="note">Save the proposal privately in this browser. Creating its Predict vault locks the rules and publishes the proposal for funding.</p>
   <div class="wnav"><button class="btn line" data-wstep="2">Back</button><button class="btn dark lg" data-act="publish">${S.wallet?'Publish proposal':'Connect wallet to publish'}</button></div></div>`}
  return`<div class="wrap"><div class="ph"><h1>New proposal</h1><p>Write it in pencil. It gets inked when backers fund it and it launches.</p></div>

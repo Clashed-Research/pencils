@@ -1,5 +1,13 @@
 import { estimateSwapOutput, phi, phiInv } from "@pm-amm/sdk/math";
 
+export function fundingWindowMinutes({ fundingMinutes, fundingHours = 24 }) {
+  const minutes = fundingMinutes === undefined ? Number.isFinite(fundingHours) ? fundingHours * 60 : NaN : fundingMinutes;
+  if (![5, 15, 30, 60, 180, 360, 720, 1440, 4320, 10080].includes(minutes)) {
+    throw new Error("Choose a supported funding window");
+  }
+  return minutes;
+}
+
 export function resolutionDeadline(rules) {
   const value = /^Deadline: ([^\r\n]+)\r?$/m.exec(rules)?.[1];
   if (value === undefined) return null;
