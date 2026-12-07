@@ -462,8 +462,6 @@
     if (!proposal || !wrapper) return;
     proposalPanel(wrapper, proposal);
   };
-  rerender();
-
   function proposalFromRow(row) {
     const { depth } = row;
     const ruleFields = /^YES: ([\s\S]+?)\r?\nNO: ([\s\S]+?)\r?\nDeadline: (\d{4}-\d{2}-\d{2})\r?\nResolver: ([\s\S]+)$/.exec(row.rules);

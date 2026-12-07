@@ -51,7 +51,7 @@ if (!designAnchor.test(handoffSource)) throw new Error("Pencils handoff script b
 const handoff = handoffSource
   .replace("dep:m.status==='trading'?", "dep:!m.confirmed&&m.status==='trading'?")
   .replace("const target=p=>Math.floor(depthTarget(p.order,p.move,p.p0).V);", "const target=p=>p.targetUsdc??Math.floor(depthTarget(p.order,p.move,p.p0).V);")
-  .replace(designAnchor, () => `route();\n${designScript}\n}\n</script>`);
+  .replace(designAnchor, () => `${designScript}\n}\n</script>`);
 
 function json(res, status, value) {
   res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
