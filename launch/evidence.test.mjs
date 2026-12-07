@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readPriceEvidence } from "./evidence.mjs";
+import { parseCoinbaseRule, priceOutcome, readPriceEvidence } from "./evidence.mjs";
 
 const source = (product) => "https://api.exchange.coinbase.com/products/" + product +
   "/candles?granularity=60&start=2026-12-16T16:00:00Z&end=2026-12-16T16:02:00Z";
@@ -36,4 +36,18 @@ test("unrecognized sources and malformed observation windows cause no network re
   assert.equal(await readPriceEvidence(btc.replace("api.exchange.coinbase.com", "example.com"), start, never), null);
   assert.equal(await readPriceEvidence(btc + "&start=2026-12-16T16:01:00Z", start, never), null);
   assert.equal(await readPriceEvidence(btc.replace("16:02", "16:10"), start, never), null);
+});
+
+test("a structured rule locks an exact candle and includes equality in YES", () => {
+  const rule = parseCoinbaseRule("48000", source("BTC-USD"), start + 300_000, "2026-12-16T15:55:00Z");
+  assert.deepEqual(rule, { product: "BTC-USD", candleStartsAt: start, thresholdUsd: "48000.00" });
+  assert.equal(priceOutcome(48_000, rule.thresholdUsd), "yes");
+  assert.equal(priceOutcome(47_999.999999, rule.thresholdUsd), "no");
+});
+
+test("structured rules reject premature settlement dates and trading too close to observation", () => {
+  assert.throws(() => parseCoinbaseRule("48000", source("BTC-USD"), start + 59_000, "2026-12-16T15:55:00Z"),
+    /at or after/);
+  assert.throws(() => parseCoinbaseRule("48000", source("BTC-USD"), start + 60_000, "2026-12-16T15:56:00Z"),
+    /at least 5 minutes/);
 });

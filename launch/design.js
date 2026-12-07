@@ -423,6 +423,10 @@
     };
     note.hidden = false;
     note.textContent = messages[evidence.status];
+    if (evidence.outcome) {
+      const relation = evidence.outcome === "yes" ? " ≥ " : " < ";
+      note.append(` $${evidence.priceUsd}${relation}$${evidence.thresholdUsd} → ${evidence.outcome.toUpperCase()}.`);
+    }
   }
 
   async function loadMarketEvidence(market) {
@@ -432,7 +436,10 @@
       market.evidence = await read(api + "/" + encodeURIComponent(market.proposal.id) + "/evidence");
       market.evidenceNext = market.evidence?.status === "scheduled"
         ? market.evidence.candleEndsAt : market.evidence ? Date.now() + 60_000 : Infinity;
-      if (directMarket === market) showMarketEvidence();
+      if (directMarket === market) {
+        showMarketEvidence();
+        updateResolutionPanel();
+      }
     } catch {
       market.evidenceNext = Date.now() + 60_000;
     } finally {
@@ -443,16 +450,20 @@
   function updateResolutionPanel() {
     const panel = document.querySelector("#market-resolution");
     if (!panel || !directMarket) return;
-    const { state } = directMarket;
+    const { state, proposal, evidence } = directMarket;
     const note = panel.querySelector("[data-resolver-status]");
     const authority = state.resolutionAuthority;
     const creatorConnected = authority && connectedWallet?.address === authority;
-    panel.querySelector("form").hidden = !creatorConnected || !state.canResolve;
+    const form = panel.querySelector("form");
+    form.hidden = !creatorConnected || !state.canResolve || !!proposal.priceRule && !evidence?.outcome;
+    if (proposal.priceRule && evidence?.outcome) form.elements.side.value = evidence.outcome;
     panel.querySelector("[data-connect-resolver]").style.display = connectedWallet || !state.canResolve ? "none" : "";
     if (state.winningSide) note.textContent = "Resolved " + state.winningSide.toUpperCase() + " on Solana devnet.";
     else if (!state.resolutionOpensAt) note.textContent = "Resolution availability could not be verified.";
     else if (!state.canResolve) note.textContent = "The creator can resolve from " + marketTimeLabel(state.resolutionOpensAt * 1000) + ".";
     else if (!creatorConnected) note.textContent = "Only the wallet that created the vault can resolve this market.";
+    else if (proposal.priceRule && !evidence?.outcome) note.textContent = "Waiting for the specified Coinbase candle before preparing settlement.";
+    else if (proposal.priceRule) note.textContent = "The published price rule determines the outcome. Review the evidence before signing.";
     else note.textContent = "Check the published evidence and choose the final outcome.";
     if (resolutionSignature) {
       const link = document.createElement("a");
@@ -485,7 +496,7 @@
           ${state.resolutionAuthority ? `<dl class="kv rmeta"><div><dt>Creator wallet</dt><dd style="overflow-wrap:anywhere">${esc(state.resolutionAuthority)}</dd></div></dl>` : ""}
           <button type="button" class="btn line" data-act="wallet" data-connect-resolver style="display:none">Connect creator wallet</button>
           <form id="buzz-resolve" hidden>
-            <div class="live-actions"><label>Final outcome<select name="side" required><option value="">Choose YES or NO</option><option value="yes">YES</option><option value="no">NO</option></select></label>
+            <div class="live-actions"><label>Final outcome<select name="side" required ${proposal.priceRule ? "disabled" : ""}><option value="">Choose YES or NO</option><option value="yes">YES</option><option value="no">NO</option></select></label>
             <button class="btn dark" type="submit" ${resolutionPending ? "disabled" : ""}>Resolve market</button></div>
             <p data-resolution-message role="status"></p>
           </form>
@@ -665,6 +676,7 @@
       p0: depth.openingYesPercent / 100, status: "proposed", commits: [], targetUsdc: depth.targetUsdc,
       fundingMinutes: depth.fundingMinutes ?? (depth.fundingHours ?? 24) * 60,
       tradingClose: depth.tradingClose ?? "",
+      priceRule: depth.priceRule ?? null,
       ends: 0, created: Date.parse(row.created_at), vault: row.vault,
       yes: ruleFields?.[1] ?? row.rules, no: ruleFields?.[2] ?? "See the published resolution rules.", src: row.source,
       resolver: ruleFields?.[4] ?? "See the published resolution rules.", dl: ruleFields?.[3] ?? "",
@@ -843,6 +855,7 @@
         source: draft.src, orderUsdc: draft.order, maxMovePoints: draft.move, openingYesPercent: draft.p0,
         fundingMinutes: Math.round((draft.win ?? 1) * 1440), topic: draft.topic,
         tradingClose: draft.tradingClose ? draft.tradingClose + ":00Z" : null,
+        priceThresholdUsd: draft.usePrice ? draft.priceThresholdUsd : null,
       }),
     });
     if (row.creatorToken) localStorage.setItem("launch-owner:" + row.id, row.creatorToken);
@@ -864,6 +877,7 @@
       q: proposal.q, yes: proposal.yes, no: proposal.no, src: proposal.src, resolver: proposal.resolver,
       dl: proposal.dl.length === 10 ? proposal.dl + "T23:59" : proposal.dl.slice(0, 16),
       tradingClose: proposal.tradingClose.slice(0, 16),
+      usePrice: !!proposal.priceRule, priceThresholdUsd: proposal.priceRule?.thresholdUsd ?? "",
       notes: proposal.notes, topic: proposal.topic, order: proposal.order, move: proposal.move,
       p0: Math.round(proposal.p0 * 100), win: proposal.fundingMinutes / 1440,
     };

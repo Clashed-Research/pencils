@@ -47,3 +47,32 @@ export async function readPriceEvidence(source, now = Date.now(), request = fetc
   requests.set(candle.source, { expires: now + 60_000, result });
   return result;
 }
+
+export function parseCoinbaseRule(threshold, source, deadline, tradingClose) {
+  if (threshold == null) return null;
+  const candle = candleSource(source);
+  if (!candle) throw new Error("Use a Coinbase Exchange USD candle link with an exact one-minute start time");
+  if (typeof threshold !== "string" || !/^\d{1,8}(?:\.\d{1,2})?$/.test(threshold) || Number(threshold) <= 0) {
+    throw new Error("Enter a positive USD threshold with up to two decimal places");
+  }
+  if (!Number.isFinite(deadline) || deadline < candle.candleEndsAt) {
+    throw new Error("The resolution deadline must be at or after the Coinbase candle closes");
+  }
+  const close = tradingClose === null ? NaN : Date.parse(tradingClose);
+  if (!Number.isFinite(close) || close > candle.candleStartsAt - 300_000) {
+    throw new Error("Set Trading close at least 5 minutes before the Coinbase candle starts");
+  }
+  return { product: candle.product, candleStartsAt: candle.candleStartsAt, thresholdUsd: Number(threshold).toFixed(2) };
+}
+
+export async function readResolutionEvidence(proposal) {
+  const evidence = await readPriceEvidence(proposal.source);
+  const rule = proposal.depth?.priceRule;
+  if (!rule || !evidence || evidence.product !== rule.product || evidence.candleStartsAt !== rule.candleStartsAt) return evidence;
+  return { ...evidence, thresholdUsd: rule.thresholdUsd,
+    outcome: evidence.status === "observed" ? priceOutcome(evidence.priceUsd, rule.thresholdUsd) : null };
+}
+
+export function priceOutcome(priceUsd, thresholdUsd) {
+  return priceUsd >= Number(thresholdUsd) ? "yes" : "no";
+}

@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { assessVaultDepth, committedDepthCurve, fundingWindowMinutes, resolutionDeadline, vaultTradingSeconds } from "./depth.mjs";
+import { readResolutionEvidence } from "./evidence.mjs";
 
 const require = createRequire(import.meta.url);
 const { PmAmmClient, PROTOCOL_DAO } = require("@pm-amm/sdk");
@@ -85,6 +86,9 @@ export async function verifyProposalVault(proposal, wallet) {
       || vaultName(vault) !== proposal.question) {
     throw Object.assign(new Error("The confirmed vault does not match this proposal"), { status: 422 });
   }
+  if (proposal.depth.priceRule && Number(vault.marketEndTs.toString()) >= proposal.depth.priceRule.candleStartsAt / 1000) {
+    throw Object.assign(new Error("The confirmed vault trades too late for this price rule"), { status: 422 });
+  }
   return address.toBase58();
 }
 
@@ -135,6 +139,13 @@ export async function prepareResolution(proposal, { wallet, side }) {
   if (state.tradeStatus === "resolved") throw Object.assign(new Error("This market is already resolved"), { status: 409 });
   if (!state.canResolve) {
     throw Object.assign(new Error("Resolution opens after both trading and the published deadline have ended"), { status: 409 });
+  }
+  if (proposal.depth.priceRule) {
+    const evidence = await readResolutionEvidence(proposal);
+    if (!evidence?.outcome) throw Object.assign(new Error("The specified Coinbase candle is still pending"), { status: 409 });
+    if (side !== evidence.outcome) {
+      throw Object.assign(new Error("The published Coinbase rule resolves " + evidence.outcome.toUpperCase()), { status: 409 });
+    }
   }
   const { client } = predictClient();
   const market = parseAddress(state.market);

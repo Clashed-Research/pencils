@@ -971,7 +971,7 @@ function shorterQuestion(value){
  if(/^(?:will|is|are|did|does|do|has|have|can|was|were)\b/i.test(shorter)&&!shorter.endsWith('?'))shorter=shorter.replace(/[.!]+$/,'')+'?';
  return shorter!==original&&shorter.endsWith('?')&&questionBytes(shorter)<=64?shorter:'';
 }
-function qchecks(d){return[['Ends with a question mark',/\S+\?\s*$/.test(d.q)],['64 bytes or fewer',questionBytes(d.q)<=64],['Has a deadline',/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(d.dl)&&Date.parse(d.dl+'Z')>Date.now()],['Source is a link',/^https?:\/\/\S+\.\S+/.test(d.src)],['YES and NO both defined',d.yes.trim().length>=10&&d.no.trim().length>=10],['Resolver named',d.resolver.trim().length>=2]]}
+function qchecks(d){return[['Ends with a question mark',/\S+\?\s*$/.test(d.q)],['64 bytes or fewer',questionBytes(d.q)<=64],['Has a deadline',/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(d.dl)&&Date.parse(d.dl+'Z')>Date.now()],['Source is a link',/^https?:\/\/\S+\.\S+/.test(d.src)],d.usePrice?['USD threshold set',/^\d{1,8}(?:\.\d{1,2})?$/.test(d.priceThresholdUsd)&&Number(d.priceThresholdUsd)>0]:['YES and NO both defined',d.yes.trim().length>=10&&d.no.trim().length>=10],['Resolver named',d.resolver.trim().length>=2]]}
 function vNew(){if(!S.draft)S.draft=blankDraft();const d=S.draft,st=S.wstep;const ok1=qchecks(d).every(c=>c[1]);
  const stepBtn=(n,l)=>`<button class="${st===n?'on':''} ${n<st?'done':''}" data-wstep="${n}"><i>${n<st?'✓':n}</i>${l}</button>`;
  let body='';
@@ -981,8 +981,9 @@ function vNew(){if(!S.draft)S.draft=blankDraft();const d=S.draft,st=S.wstep;cons
   <div class="mrow"><span id="question-count" role="status">${questionBytes(d.q)} / 64 bytes</span><button type="button" class="btn line sm" data-question-help>Suggest shorter wording</button></div>
   <div id="question-suggestion" aria-live="polite"></div></div>
   <div class="qcheck" id="qcheck"></div>
-  <div class="two"><div class="field"><label for="dyes">Resolves YES if</label><textarea id="dyes" data-d="yes" placeholder="Exactly what has to happen, and where it will be shown.">${esc(d.yes)}</textarea></div>
-  <div class="field"><label for="dno">Resolves NO if</label><textarea id="dno" data-d="no" placeholder="What counts as NO, including if nothing happens.">${esc(d.no)}</textarea></div></div>
+  <div class="field"><label for="dresmode">Resolution rule</label><select id="dresmode"><option value="manual" ${d.usePrice?'':'selected'}>Write YES and NO rules</option><option value="coinbase" ${d.usePrice?'selected':''}>Coinbase candle threshold</option></select></div>
+  ${d.usePrice?`<div class="field"><label for="dthreshold">YES threshold (USD)</label><input id="dthreshold" data-d="priceThresholdUsd" inputmode="decimal" value="${esc(d.priceThresholdUsd??'')}"><p class="note">YES if the candle closes at or above the threshold. NO if it closes below. Use the exact Coinbase Exchange one-minute candle URL below.</p></div>`:`<div class="two"><div class="field"><label for="dyes">Resolves YES if</label><textarea id="dyes" data-d="yes" placeholder="Exactly what has to happen, and where it will be shown.">${esc(d.yes)}</textarea></div>
+  <div class="field"><label for="dno">Resolves NO if</label><textarea id="dno" data-d="no" placeholder="What counts as NO, including if nothing happens.">${esc(d.no)}</textarea></div></div>`}
   <div class="field"><label for="dsrc">Source that settles it</label><input id="dsrc" data-d="src" type="url" inputmode="url" placeholder="https://" value="${esc(d.src)}"></div>
   <div class="two"><div class="field"><label for="ddl">Resolution deadline (UTC)</label><input id="ddl" data-d="dl" type="datetime-local" aria-describedby="ddl-local" value="${esc(d.dl)}"><p class="note" id="ddl-local">${esc(localDeadlineHint(d.dl))}</p></div>
   <div class="field"><label for="dres">Creator display name</label><input id="dres" data-d="resolver" placeholder="Name shown as resolver" value="${esc(d.resolver)}"><p class="note">The wallet that creates the vault resolves the market.</p></div></div>
@@ -994,10 +995,11 @@ function vNew(){if(!S.draft)S.draft=blankDraft();const d=S.draft,st=S.wstep;cons
   <p class="note">Funding starts when you create the vault. This window is fixed on-chain and is separate from the resolution deadline.</p>
   <div class="field"><label for="dclose">Trading close (UTC, optional)</label><input id="dclose" data-d="tradingClose" type="datetime-local" aria-describedby="dclose-local" value="${esc(d.tradingClose??'')}"><p class="note" id="dclose-local">${esc(localDeadlineHint(d.tradingClose))}</p></div>
   <p class="note">Trading closes at the resolution deadline by default. Set an earlier date here if the event ends later. Predict requires 5 minutes to 30 days of trading after funding closes.</p>
+  ${d.usePrice?'<p class="note">For a Coinbase price rule, set trading close at least 5 minutes before the candle starts.</p>':''}
   <p class="note">After the window closes, Pencils checks Predict's minimum (${PREDICT_MIN} USDC on devnet) and recalculates this target with the real size and split of commitments.</p>
   <div class="wnav"><button class="btn line" data-wstep="1">Back</button><button class="btn dark" data-wstep="3">Next: review</button></div></div>`;
  if(st===3){const tg=Math.floor(depthTarget(d.order,d.move,d.p0/100).V);body=`<div class="formcard review"><dl>
-  <div><dt>Question</dt><dd style="font-family:var(--serif);font-size:21px;line-height:1.2">${esc(d.q)}</dd></div><div><dt>Resolves YES if</dt><dd>${esc(d.yes)}</dd></div><div><dt>Resolves NO if</dt><dd>${esc(d.no)}</dd></div>
+  <div><dt>Question</dt><dd style="font-family:var(--serif);font-size:21px;line-height:1.2">${esc(d.q)}</dd></div><div><dt>Resolves YES if</dt><dd>${d.usePrice?'The specified Coinbase candle closes at or above $'+esc(d.priceThresholdUsd):esc(d.yes)}</dd></div><div><dt>Resolves NO if</dt><dd>${d.usePrice?'The specified candle closes below $'+esc(d.priceThresholdUsd):esc(d.no)}</dd></div>
   <div><dt>Source</dt><dd>${esc(d.src)}</dd></div><div><dt>Deadline</dt><dd>${esc(deadlineLabel(d.dl))}</dd></div><div><dt>Resolver</dt><dd>${esc(d.resolver)}</dd></div>
   <div><dt>Trading close</dt><dd>${esc(deadlineLabel(d.tradingClose || d.dl))}</dd></div>
   ${d.notes?.trim()?`<div><dt>Additional rules or disclaimer</dt><dd style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(d.notes.trim())}</dd></div>`:''}
@@ -1133,6 +1135,11 @@ document.addEventListener('input',e=>{const t=e.target;
  if(t.dataset.d){S.draft[t.dataset.d]=t.value;save();draftPreview();const nb=$('[data-wstep="2"].btn');if(nb&&S.wstep===1)nb.disabled=!qchecks(S.draft).every(c=>c[1]);return}
  if(t.dataset.apiv){S.apiv[t.dataset.apiv]=t.value;const e2=EPS.find(x=>x.k===S.api);const v={};e2.params.forEach(([n,dd])=>v[n]=S.apiv[e2.k+n]??dd);$('#apiout').textContent=JSON.stringify(apiCall(e2.k,v),null,2);return}});
 document.addEventListener('change',e=>{if(e.target.id==='fsort'){S.f.sort=e.target.value;render.keep=1;rerender();render.keep=0}if(e.target.dataset.d==='topic'){S.draft.topic=e.target.value;save();draftPreview()}});
+document.addEventListener('change',e=>{
+ if(e.target.id!=='dresmode'||!S.draft)return;
+ S.draft.usePrice=e.target.value==='coinbase';
+ rerender();
+});
 document.addEventListener('input',e=>{
  if(e.target.id==='ddl'||e.target.id==='dclose')$('#'+e.target.id+'-local').textContent=localDeadlineHint(e.target.value);
  if(e.target.id!=='dq')return;

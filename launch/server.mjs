@@ -2,8 +2,8 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
-import { estimateLaunchDepth, fundingWindowMinutes, vaultTradingSeconds } from "./depth.mjs";
-import { readPriceEvidence } from "./evidence.mjs";
+import { estimateLaunchDepth, fundingWindowMinutes, resolutionDeadline, vaultTradingSeconds } from "./depth.mjs";
+import { parseCoinbaseRule, readResolutionEvidence } from "./evidence.mjs";
 import { checkVault, draftHasVault, listLaunchedMarkets, prepareFundingAction, prepareResolution, prepareTrade, prepareVault, prepareWinningsClaim, readPortfolio, readProposalStates, verifyProposalVault } from "./predict.mjs";
 
 const db = new DatabaseSync(process.env.LAUNCH_DB || "launch.sqlite");
@@ -84,7 +84,7 @@ async function readJson(req) {
 
 function proposalFields(input) {
   const question = String(input.question ?? "").trim();
-  const rules = String(input.rules ?? "").trim();
+  let rules = String(input.rules ?? "").trim();
   const source = new URL(input.source);
   if (!question || Buffer.byteLength(question) > 64) throw new Error("Use a question of 1 to 64 bytes");
   if (!rules || rules.length > 2000) throw new Error("Add up to 2,000 characters of resolution rules");
@@ -95,9 +95,17 @@ function proposalFields(input) {
   const tradingClose = input.tradingClose ?? null;
   if (tradingClose !== null && typeof tradingClose !== "string") throw new Error("Use a valid UTC trading close");
   vaultTradingSeconds(rules, fundingMinutes, Date.now(), tradingClose);
+  const priceRule = parseCoinbaseRule(input.priceThresholdUsd, source.href, resolutionDeadline(rules), tradingClose);
+  if (priceRule) {
+    const metadata = /^Deadline: [^\r\n]+\r?\nResolver: [\s\S]+$/m.exec(rules)?.[0];
+    if (!metadata) throw new Error("Add a UTC resolution deadline and creator display name");
+    const time = new Date(priceRule.candleStartsAt).toISOString().replace(".000Z", "Z");
+    const candle = `The Coinbase Exchange ${priceRule.product} one-minute candle starting at ${time}`;
+    rules = `YES: ${candle} closed at or above $${priceRule.thresholdUsd}.\nNO: The same candle closed below $${priceRule.thresholdUsd}.\n${metadata}`;
+  }
   const topic = typeof input.topic === "string" ? input.topic.trim().slice(0, 40) : "Communities";
   return { fields: [question, rules, source.href],
-    depth: { ...estimateLaunchDepth(input), fundingMinutes, fundingHours: fundingMinutes / 60, topic, tradingClose } };
+    depth: { ...estimateLaunchDepth(input), fundingMinutes, fundingHours: fundingMinutes / 60, topic, tradingClose, priceRule } };
 }
 
 createServer(async (req, res) => {
@@ -209,6 +217,8 @@ createServer(async (req, res) => {
         }
         const rules = row.rules.replace(ruleLine, "Deadline: " + deadline);
         vaultTradingSeconds(rules, fundingWindowMinutes(proposal.depth), Date.now(), proposal.depth.tradingClose);
+        if (proposal.depth.priceRule) parseCoinbaseRule(proposal.depth.priceRule.thresholdUsd, row.source,
+          resolutionDeadline(rules), proposal.depth.tradingClose);
         update = { fields: [row.question, rules, row.source], depth: proposal.depth };
       } else {
         update = proposalFields(input);
@@ -268,7 +278,7 @@ createServer(async (req, res) => {
   if (req.method === "GET" && evidence) {
     const row = get.get(evidence[1]);
     if (!row || !getWallet.get(row.id)?.vault) return json(res, 404, { error: "Proposal not found" });
-    return json(res, 200, await readPriceEvidence(row.source));
+    return json(res, 200, await readResolutionEvidence(withDepth(row)));
   }
   const resolution = path.match(/^\/api\/v1\/proposals\/([a-f0-9-]+)\/(resolution|winnings)$/);
   if (req.method === "POST" && resolution) {

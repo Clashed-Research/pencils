@@ -44,6 +44,8 @@ All paths are relative to `https://pencils.buzz/launch`.
 
 Proposals join the public feed after a Predict vault has been confirmed and linked. The vault's on-chain minimum and the app's depth target are separate readiness checks.
 
+New Coinbase candle markets can specify a USD threshold before funding. The evidence response adds the threshold and calculated outcome once Coinbase publishes the exact candle. Pencils checks that outcome when preparing the creator’s settlement transaction.
+
 ## Trade from your app
 
 Use `address` as the Predict market public key and use the collateral mint recorded on that market. Read the current market state and obtain a quote on devnet. Submit a Predict swap with the quoted minimum output and the trader’s wallet signature. Pencils.buzz prepares its own swaps by simulating them, computes a minimum output, and asks the connected wallet to sign.
