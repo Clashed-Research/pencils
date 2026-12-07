@@ -43,6 +43,7 @@
   });
   window.dispatchEvent(new CustomEvent("wallet-standard:app-ready", { detail: walletStandard }));
   const proposalPath = location.pathname.match(/\/proposals\/([a-f0-9-]+)$/);
+  const marketPath = location.pathname.match(/^\/solana\/market\/([a-f0-9-]+)$/);
   function updateWalletLabel() {
     document.querySelectorAll("button.wallet[data-act='wallet']").forEach((button) => {
       button.textContent = connectedWallet ? shortA(connectedWallet.address) : "Connect wallet";
@@ -274,6 +275,34 @@
   const renderMarkets = vMarkets;
   const renderMarketCard = marketCard;
   const renderMarketDetail = vMarket;
+  const renderNotFound = notFound;
+  let directMarket;
+  let directMarketError;
+
+  function confirmedMarketDetail() {
+    if (!directMarket) {
+      return `<div class="wrap"><div class="empty"><p role="status">${esc(directMarketError || "Checking the market on Solana devnet…")}</p><a class="btn line" href="#markets">Explore markets</a></div></div>`;
+    }
+    const { proposal, state } = directMarket;
+    const explorer = "https://explorer.solana.com/address/" + encodeURIComponent(state.market) + "?cluster=devnet";
+    const trade = state.marketId == null ? "" : "https://pm-amm-devnet.vercel.app/market/" + encodeURIComponent(state.marketId);
+    return `<div class="wrap">
+      <div class="crumb"><a href="#markets">Markets</a><span>/</span><span class="chip dev">Solana Devnet</span></div>
+      <div class="mk"><div class="mk-h mk-main"><h1 class="mtitle">${esc(proposal.q)}</h1></div><div class="mk-b">
+        <section class="blk"><h3>Resolution ${proposal.dl ? `<small>Deadline ${esc(proposal.dl)}</small>` : ""}</h3>
+          <div class="rules"><div class="rule y"><b>Resolves YES if</b><p>${esc(proposal.yes)}</p></div><div class="rule n"><b>Resolves NO if</b><p>${esc(proposal.no)}</p></div></div>
+          <dl class="kv rmeta"><div><dt>Source</dt><dd><a href="${esc(proposal.src)}">View evidence source</a></dd></div><div><dt>Named resolver</dt><dd>${esc(proposal.resolver)}</dd></div></dl>
+        </section>
+        <section class="blk"><h3>Launch record</h3><dl class="kv rmeta"><div><dt>Confirmed market</dt><dd style="overflow-wrap:anywhere"><a class="mono" href="${esc(explorer)}">${esc(state.market)}</a></dd></div><div><dt>Proposal</dt><dd><a href="${prefix}/proposals/${encodeURIComponent(proposal.id)}">View on Pencils Launch</a></dd></div></dl></section>
+      </div><aside><section class="tp"><h3>Market on Predict</h3><p>Confirmed on Solana devnet. Trades use test funds.</p>${trade ? `<a class="btn dark" href="${esc(trade)}">Open on Predict devnet</a>` : ""}</section></aside></div>
+    </div>`;
+  }
+
+  function isDirectMarket() {
+    return marketPath && location.hash === "#m-" + marketPath[1];
+  }
+
+  notFound = (kind) => kind === "market" && isDirectMarket() ? confirmedMarketDetail() : renderNotFound(kind);
   marketCard = (market) => {
     if (!market.confirmed) return renderMarketCard(market);
     const state = { trading: "Trading", resolved: "Resolved", ended: "Awaiting resolution" }[market.status];
@@ -284,7 +313,7 @@
       <a class="btn line" href="${esc(market.href)}">Open market</a></div>
     </article>`;
   };
-  vMarket = (market) => market.confirmed
+  vMarket = (market) => isDirectMarket() ? confirmedMarketDetail() : market.confirmed
     ? `<div class="wrap">${marketCard(market)}</div>`
     : renderMarketDetail(market);
   vMarkets = (preset) => {
@@ -337,6 +366,20 @@
       if (row.depth) PR.push(proposalFromRow(row));
     }
     rerender();
+  }
+
+  async function loadDirectMarket(id) {
+    const url = api + "/" + encodeURIComponent(id);
+    try {
+      const row = await read(url);
+      if (!row.vault) throw new Error("This proposal has no confirmed vault yet.");
+      const state = await read(url + "/readiness");
+      if (state.status !== "launched" || !state.market) throw new Error("This market has not launched yet.");
+      directMarket = { proposal: proposalFromRow(row), state };
+    } catch (error) {
+      directMarketError = error.message;
+    }
+    if (isDirectMarket()) rerender();
   }
 
   async function refreshMarkets() {
@@ -417,8 +460,10 @@
     if (!document.hidden && (CUR === "markets" || CUR === "funding")) refreshMarkets();
   }, 20_000);
   if (proposalPath && !location.hash) history.replaceState(null, "", "#p-" + proposalPath[1]);
+  else if (marketPath && !location.hash) history.replaceState(null, "", "#m-" + marketPath[1]);
   else if (!location.hash && isLaunchEntry) history.replaceState(null, "", "#launch");
   route();
+  if (marketPath) loadDirectMarket(marketPath[1]);
   refresh().catch((error) => toast(error.message));
   if (location.hash === "#markets" || location.hash === "#funding") refreshMarkets();
 })();
