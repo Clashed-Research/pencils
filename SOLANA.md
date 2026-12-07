@@ -1,64 +1,49 @@
-# Pencils Launch by Clashed
+# Integrate Pencils Launch
 
-Pencils Launch helps creators and communities fund prediction markets before
-they open. Creators specify a question and opening trade-depth goal. Backers
-pool test USDC in a Predict commitment vault. Once a funded market confirms on
-Solana, Pencils.buzz or any integrating app can list the same market.
+Pencils Launch publishes confirmed Solana devnet markets backed by Predict’s pm-AMM. Pencils.buzz uses this market identity to show resolution rules, quote trades, and sign swaps. Integrators can list the same market in their own app and route trades to the same liquidity through the [Predict SDK](https://predict-pm-amm.dev/).
 
-## Demo
+## Discover a market
 
-Open [Pencils Launch](https://pencils.buzz/launch/) and select **New proposal**.
-Publish a question with explicit YES and NO rules, a deadline, a named resolver,
-and a verifiable source. The depth estimate uses Predict's pm-AMM math to
-estimate the opening liquidity needed for the chosen trade size and maximum price
-move. It is an estimate for the specified opening odds.
-
-On the proposal's devnet funding page, use Phantom to create the vault and backers
-can commit mock USDC. After the window closes, Pencils checks Predict's minimum
-and re-estimates depth using the actual commitment split. A user can then sign
-the launch. The Markets feed reads confirmed launches, and the market page
-hands off trading to Predict's devnet interface.
-
-Your wallet needs devnet SOL for fees and account creation, plus mock USDC for
-commitments or trades. A liquidity commitment can become an LP position. A trader
-buys a YES or NO token after launch. The browser demo uses test funds, and the
-trade-depth requirement is enforced by Pencils when preparing the launch.
-
-## Integrate
-
-Read confirmed launches from the public feed and display them in your own
-market list. Use the Solana address to identify the pool or the numeric
-`marketId` to link to Predict's devnet trading page.
+Fetch the feed from your application server. Each record includes the Solana market address, numeric Predict market ID, proposal ID, and timestamps in Unix seconds.
 
 ```js
-const response = await fetch("https://pencils.buzz/launch/api/v1/markets");
-if (!response.ok) throw new Error("Pencils Launch feed unavailable");
+const launch = "https://pencils.buzz/launch";
+const response = await fetch(`${launch}/api/v1/markets`);
+if (!response.ok) throw new Error("Pencils Launch market feed unavailable");
+
 const markets = await response.json();
+for (const market of markets) {
+  console.log(market.question, market.address, market.path);
+}
 ```
 
-The feed includes `proposalId`, `question`, `network`, `address`, `marketId`,
-`startsAt`, `endsAt`, `resolved`, `winningSide`, and `path`. Fetch from
-your app's server. The same API also exposes `GET /api/v1/proposals`,
-`GET /api/v1/proposals/:id`, and `GET /api/v1/proposals/:id/readiness` under
-the `https://pencils.buzz/launch` base path.
+| Field | Use |
+| --- | --- |
+| `proposalId` | Fetch the published rules and vault readiness |
+| `address` | Identify the pool on Solana and use it with the Predict SDK |
+| `marketId` | Link to the corresponding market in the Predict devnet app |
+| `startsAt`, `endsAt` | Show the market’s on-chain trading window |
+| `resolved`, `winningSide` | Show settlement state. Predict uses `0` for unresolved, `1` for YES, and `2` for NO |
+| `path` | Open the market on Pencils.buzz using the relative URL |
 
-## Run locally
+Trading close and the published resolution deadline are separate fields. Use the readiness response for the trade state and earliest resolution time.
 
-Use Node 24 and install from the lockfile. The mint in `launch-devnet.env` is
-public test-network configuration. There are no wallet secrets in the app.
+## Public reads
 
-```sh
-npm ci
-node --env-file=launch-devnet.env launch/server.mjs
-npm test
-```
+All paths are relative to `https://pencils.buzz/launch`.
 
-The app listens on `http://127.0.0.1:8788`. Set `LAUNCH_DB` for a dedicated
-SQLite path. The pre-existing NEAR app runs separately with `npm start`.
+| Endpoint | Response |
+| --- | --- |
+| `GET /api/v1/markets` | Confirmed markets, including their settlement status |
+| `GET /api/v1/proposals?readiness=1` | Published proposals and on-chain vault state |
+| `GET /api/v1/proposals/:id` | Question, rules, evidence URL, depth settings, and linked vault |
+| `GET /api/v1/proposals/:id/readiness` | Funding status, depth check, market address, trading status, and resolution authority |
+| `GET /api/v1/depth?orderUsdc=3&maxMovePoints=5&openingYesPercent=50` | An estimate of the liquidity needed for an opening trade |
 
-## Submission scope
+Proposals join the public feed after a Predict vault has been confirmed and linked. The vault's on-chain minimum and the app's depth target are separate readiness checks.
 
-The hackathon work is Pencils Launch and its Solana Devnet integration in
-Pencils.buzz. The NEAR Testnet app predates this submission. The deployed
-proposal flow and listing API are available for review. A funded launch and
-first trade are not presented here as confirmed traction.
+## Trade from your app
+
+Use `address` as the Predict market public key and use the collateral mint recorded on that market. Read the current market state and obtain a quote on devnet. Submit a Predict swap with the quoted minimum output and the trader’s wallet signature. Pencils.buzz prepares its own swaps by simulating them, computes a minimum output, and asks the connected wallet to sign.
+
+Market creation, liquidity commitments, redemptions, swaps, and creator settlement use wallet-signed transactions. Pencils stores proposal metadata in SQLite and reads custody and market state from Solana.
