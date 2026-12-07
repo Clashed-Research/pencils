@@ -902,7 +902,9 @@ function vProposal(p){syncStatus(p);const t=tot(p),tg=target(p),y=yesAmt(p),R=re
  <div class="pmeta">${av(p.by,28)}<b style="color:var(--ink)">${esc(cr(p.by).name)}</b><span>${cr(p.by).kind}</span><span class="chip">${p.topic}</span>${stChip[p.status]}</div>
  <h1 class="ptitle ${launched?'inked':''} ${p.justLaunched?'ink-in':''}">${esc(p.q)}</h1>
  <div class="sharebox"><span class="u">${url}</span><button class="btn ghost sm" data-copy="https://${url}">Copy link</button></div></div>
- <div class="pr-b"><div class="blk"><h3>Resolution <small>Deadline ${esc(deadlineLabel(p.dl))}</small></h3><div class="rules"><div class="rule y"><b>Resolves YES if</b>${esc(p.yes)}</div><div class="rule n"><b>Resolves NO if</b>${esc(p.no)}</div></div>
+ <div class="pr-b"><div class="blk"><h3>Resolution</h3>
+ ${p.dl?`<p class="note">Deadline ${esc(deadlineLabel(p.dl))}</p>`:''}
+ <div class="rules"><div class="rule y"><b>Resolves YES if</b>${esc(p.yes)}</div><div class="rule n"><b>Resolves NO if</b>${esc(p.no)}</div></div>
  ${p.tradingClose?`<p class="note">Planned trading close ${esc(deadlineLabel(p.tradingClose))}</p>`:''}
  ${p.notes?`<h4>Additional rules or disclaimer</h4><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(p.notes)}</p>`:''}
  <dl class="kv rmeta"><div><dt>Source</dt><dd><a href="${esc(p.src)}">${esc(p.src.replace(/^https?:\/\//,''))}</a></dd></div><div><dt>Named resolver</dt><dd>${esc(p.resolver)}</dd></div><div><dt>Rules locked</dt><dd>${p.vault?'Yes, when the vault was created':'When the vault is created'}</dd></div></dl></div>
@@ -935,7 +937,31 @@ function vProposal(p){syncStatus(p);const t=tot(p),tg=target(p),y=yesAmt(p),R=re
 /* ================= LAUNCH: new proposal ================= */
 function fundingWindowLabel(minutes){return minutes<60?minutes+' minutes':minutes>1440?minutes/1440+' days':minutes===60?'1 hour':minutes/60+' hours'}
 const blankDraft=()=>({q:'',yes:'',no:'',src:'',dl:'',tradingClose:'',resolver:'',notes:'',topic:'Crypto',order:S.calc.order,move:S.calc.move,p0:S.calc.p0,win:1});
-function deadlineLabel(value){if(!value)return'';if(/^\d{4}-\d{2}-\d{2}$/.test(value))return dstr(ymd(value));return value.slice(0,10)+' at '+value.slice(11,16)+' UTC'}
+const viewerZone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+const localMarketDate=new Intl.DateTimeFormat(undefined,{year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',timeZoneName:'shortOffset'});
+function localMarketTime(value){
+ if(['UTC','Etc/UTC','Etc/GMT','GMT'].includes(viewerZone))return'';
+ return localMarketDate.format(value)+' ('+viewerZone+')';
+}
+function marketTimeLabel(value){
+ const date=new Date(value);
+ if(!Number.isFinite(date.getTime()))return'';
+ const iso=date.toISOString();
+ const utc=iso.slice(0,10)+' at '+iso.slice(11,date.getUTCSeconds()?19:16)+' UTC';
+ const local=localMarketTime(date);
+ return local?utc+' · '+local:utc;
+}
+function deadlineInstant(value){
+ if(!value)return NaN;
+ if(/^\d{4}-\d{2}-\d{2}$/.test(value))return Date.parse(value+'T23:59:59Z');
+ return Date.parse(value.endsWith('Z')?value:value+'Z');
+}
+function deadlineLabel(value){return marketTimeLabel(deadlineInstant(value))}
+function localDeadlineHint(value){
+ const instant=deadlineInstant(value);
+ const local=Number.isFinite(instant)?localMarketTime(instant):'';
+ return local?'Your local time: '+local:'';
+}
 const questionBytes=value=>new TextEncoder().encode(value.trim()).length;
 function shorterQuestion(value){
  const original=value.trim();
@@ -958,7 +984,7 @@ function vNew(){if(!S.draft)S.draft=blankDraft();const d=S.draft,st=S.wstep;cons
   <div class="two"><div class="field"><label for="dyes">Resolves YES if</label><textarea id="dyes" data-d="yes" placeholder="Exactly what has to happen, and where it will be shown.">${esc(d.yes)}</textarea></div>
   <div class="field"><label for="dno">Resolves NO if</label><textarea id="dno" data-d="no" placeholder="What counts as NO, including if nothing happens.">${esc(d.no)}</textarea></div></div>
   <div class="field"><label for="dsrc">Source that settles it</label><input id="dsrc" data-d="src" type="url" inputmode="url" placeholder="https://" value="${esc(d.src)}"></div>
-  <div class="two"><div class="field"><label for="ddl">Resolution deadline (UTC)</label><input id="ddl" data-d="dl" type="datetime-local" value="${esc(d.dl)}"></div>
+  <div class="two"><div class="field"><label for="ddl">Resolution deadline (UTC)</label><input id="ddl" data-d="dl" type="datetime-local" aria-describedby="ddl-local" value="${esc(d.dl)}"><p class="note" id="ddl-local">${esc(localDeadlineHint(d.dl))}</p></div>
   <div class="field"><label for="dres">Creator display name</label><input id="dres" data-d="resolver" placeholder="Name shown as resolver" value="${esc(d.resolver)}"><p class="note">The wallet that creates the vault resolves the market.</p></div></div>
   <div class="field"><label for="dtop">Topic</label><select id="dtop" data-d="topic">${TOPICS.map(t=>`<option ${d.topic===t?'selected':''}>${t}</option>`).join('')}</select></div>
   <div class="field"><label for="dnotes">Additional rules or disclaimer (optional)</label><textarea id="dnotes" data-d="notes" maxlength="500" placeholder="Describe edge cases, source fallbacks, or other conditions.">${esc(d.notes??'')}</textarea></div>
@@ -966,7 +992,7 @@ function vNew(){if(!S.draft)S.draft=blankDraft();const d=S.draft,st=S.wstep;cons
  if(st===2)body=`${calcHTML('newCalc',d,false)}
   <div class="formcard" style="margin-top:14px"><div class="flabel">Funding window</div><div class="row" style="display:flex;flex-wrap:wrap;gap:8px">${[5,15,30,60,180,360,720,1440,4320,10080].map(minutes=>`<button class="btn ${Math.round(d.win*1440)===minutes?'dark':'line'}" data-win="${minutes/1440}">${fundingWindowLabel(minutes)}</button>`).join('')}</div>
   <p class="note">Funding starts when you create the vault. This window is fixed on-chain and is separate from the resolution deadline.</p>
-  <div class="field"><label for="dclose">Trading close (UTC, optional)</label><input id="dclose" data-d="tradingClose" type="datetime-local" value="${esc(d.tradingClose??'')}"></div>
+  <div class="field"><label for="dclose">Trading close (UTC, optional)</label><input id="dclose" data-d="tradingClose" type="datetime-local" aria-describedby="dclose-local" value="${esc(d.tradingClose??'')}"><p class="note" id="dclose-local">${esc(localDeadlineHint(d.tradingClose))}</p></div>
   <p class="note">Trading closes at the resolution deadline by default. Set an earlier date here if the event ends later. Predict requires 5 minutes to 30 days of trading after funding closes.</p>
   <p class="note">After the window closes, Pencils checks Predict's minimum (${PREDICT_MIN} USDC on devnet) and recalculates this target with the real size and split of commitments.</p>
   <div class="wnav"><button class="btn line" data-wstep="1">Back</button><button class="btn dark" data-wstep="3">Next: review</button></div></div>`;
@@ -1108,6 +1134,7 @@ document.addEventListener('input',e=>{const t=e.target;
  if(t.dataset.apiv){S.apiv[t.dataset.apiv]=t.value;const e2=EPS.find(x=>x.k===S.api);const v={};e2.params.forEach(([n,dd])=>v[n]=S.apiv[e2.k+n]??dd);$('#apiout').textContent=JSON.stringify(apiCall(e2.k,v),null,2);return}});
 document.addEventListener('change',e=>{if(e.target.id==='fsort'){S.f.sort=e.target.value;render.keep=1;rerender();render.keep=0}if(e.target.dataset.d==='topic'){S.draft.topic=e.target.value;save();draftPreview()}});
 document.addEventListener('input',e=>{
+ if(e.target.id==='ddl'||e.target.id==='dclose')$('#'+e.target.id+'-local').textContent=localDeadlineHint(e.target.value);
  if(e.target.id!=='dq')return;
  const bytes=questionBytes(e.target.value), count=$('#question-count');
  count.textContent=bytes+' / 64 bytes'+(bytes>64?' · Too long':'');

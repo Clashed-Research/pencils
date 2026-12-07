@@ -338,9 +338,7 @@
       </dl>${state.status === "funding" ? `<p class="note">${combined ? "Both checks pass at the current split." : "At least one check is below target."} The split can change until funding closes.</p>` : ""}`;
       if (updateActions) actions.replaceChildren();
       if (state.status === "funding") {
-        status.append(" Funding closes " + new Date(state.commitEndTs * 1000).toLocaleString(undefined, {
-          dateStyle: "medium", timeStyle: "long",
-        }) + ".");
+        status.append(" Funding closes " + marketTimeLabel(state.commitEndTs * 1000) + ".");
         if (!updateActions) return;
         const amount = document.createElement("input");
         amount.type = "number"; amount.min = "1"; amount.step = "0.000001"; amount.value = "10";
@@ -371,7 +369,7 @@
         if (updateActions) action("Claim refund", () => submitFunding("refund"));
       } else if (state.status === "shortfall" && !state.refundOpen) {
         status.append(" Predict opens refunds if this vault is still unlaunched at " +
-          new Date(state.launchDeadlineTs * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) + ".");
+          marketTimeLabel(state.launchDeadlineTs * 1000) + ".");
       }
       if (updateActions) action("Refresh readiness", () => update());
     }
@@ -421,8 +419,7 @@
     panel.querySelector("[data-connect-resolver]").style.display = connectedWallet || !state.canResolve ? "none" : "";
     if (state.winningSide) note.textContent = "Resolved " + state.winningSide.toUpperCase() + " on Solana devnet.";
     else if (!state.resolutionOpensAt) note.textContent = "Resolution availability could not be verified.";
-    else if (!state.canResolve) note.textContent = "The creator can resolve from " + new Date(state.resolutionOpensAt * 1000)
-      .toLocaleString(undefined, { dateStyle: "medium", timeStyle: "long" }) + ".";
+    else if (!state.canResolve) note.textContent = "The creator can resolve from " + marketTimeLabel(state.resolutionOpensAt * 1000) + ".";
     else if (!creatorConnected) note.textContent = "Only the wallet that created the vault can resolve this market.";
     else note.textContent = "Check the published evidence and choose the final outcome.";
     if (resolutionSignature) {
@@ -443,7 +440,8 @@
     return `<div class="wrap">
       <div class="crumb"><a href="#markets">Markets</a><span>/</span><span class="chip dev">Solana Devnet</span></div>
       <div class="mk"><div class="mk-h mk-main"><h1 class="mtitle">${esc(proposal.q)}</h1></div><div class="mk-b">
-        <section class="blk"><h3>Resolution ${proposal.dl ? `<small>Deadline ${esc(deadlineLabel(proposal.dl))}</small>` : ""}</h3>
+        <section class="blk"><h3>Resolution</h3>
+          ${proposal.dl ? `<p class="note">Deadline ${esc(deadlineLabel(proposal.dl))}</p>` : ""}
           <div class="rules"><div class="rule y"><b>Resolves YES if</b><p>${esc(proposal.yes)}</p></div><div class="rule n"><b>Resolves NO if</b><p>${esc(proposal.no)}</p></div></div>
           ${proposal.notes ? `<h4>Additional rules or disclaimer</h4><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(proposal.notes)}</p>` : ""}
           <dl class="kv rmeta"><div><dt>Source</dt><dd><a href="${esc(proposal.src)}">View evidence source</a></dd></div><div><dt>Named resolver</dt><dd>${esc(proposal.resolver)}</dd></div></dl>
@@ -462,7 +460,7 @@
       </div><aside><section class="tp">
         <h3>Trade on Pencils.buzz</h3>
         <p>Powered by Predict on Solana devnet. Trades use test funds.</p>
-        ${state.tradeEndsAt ? `<p>Trading closes <time datetime="${new Date(state.tradeEndsAt * 1000).toISOString()}">${esc(new Date(state.tradeEndsAt * 1000).toLocaleString([], { timeZoneName: "short" }))}</time></p>` : ""}
+        ${state.tradeEndsAt ? `<p>${state.tradeStatus === "open" ? "Trading closes" : "Trading closed"} <time datetime="${new Date(state.tradeEndsAt * 1000).toISOString()}">${esc(marketTimeLabel(state.tradeEndsAt * 1000))}</time></p>` : ""}
         ${state.tradeStatus === "open" ? `<form id="buzz-trade" class="live-actions">
           <label>Action<select name="mode"><option value="buy">Buy</option><option value="sell">Sell</option></select></label>
           <label>Outcome<select name="side"><option value="yes">YES</option><option value="no">NO</option></select></label>
