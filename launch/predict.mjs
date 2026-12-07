@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
-import { assessVaultDepth, fundingWindowMinutes, resolutionDeadline } from "./depth.mjs";
+import { assessVaultDepth, fundingWindowMinutes, resolutionDeadline, vaultTradingSeconds } from "./depth.mjs";
 
 const require = createRequire(import.meta.url);
 const { PmAmmClient, PROTOCOL_DAO } = require("@pm-amm/sdk");
@@ -36,6 +36,11 @@ function parseAddress(address) {
   }
 }
 
+export async function draftHasVault(proposal) {
+  const { client } = predictClient();
+  return Boolean(await client.fetchVault(client.vaultPda(vaultId(proposal))));
+}
+
 export async function prepareVault(proposal, wallet) {
   const authority = parseAddress(wallet);
   const { client } = predictClient();
@@ -48,11 +53,13 @@ export async function prepareVault(proposal, wallet) {
     }
     return { vault: address.toBase58(), transaction: null };
   }
-  const fundingSeconds = fundingWindowMinutes(proposal.depth) * 60;
-  const end = resolutionDeadline(proposal.rules);
-  const marketDurationSecs = end === null ? 86_400 : Math.floor((end - Date.now()) / 1000) - fundingSeconds;
-  if (!Number.isSafeInteger(marketDurationSecs) || marketDurationSecs < 300) {
-    throw Object.assign(new Error("The resolution deadline must leave at least five minutes of trading after funding closes"), { status: 400 });
+  const minutes = fundingWindowMinutes(proposal.depth);
+  const fundingSeconds = minutes * 60;
+  let marketDurationSecs;
+  try {
+    marketDurationSecs = vaultTradingSeconds(proposal.rules, minutes);
+  } catch (error) {
+    throw Object.assign(error, { status: 400 });
   }
   const instruction = await client.ix.initializeVault({
     authority, vaultId: id, name: proposal.question, commitDurationSecs: fundingSeconds,

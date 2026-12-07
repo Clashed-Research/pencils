@@ -2,8 +2,8 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
-import { estimateLaunchDepth, fundingWindowMinutes, resolutionDeadline } from "./depth.mjs";
-import { checkVault, listLaunchedMarkets, prepareFundingAction, prepareResolution, prepareTrade, prepareVault, readPortfolio, readProposalStates, verifyProposalVault } from "./predict.mjs";
+import { estimateLaunchDepth, fundingWindowMinutes, vaultTradingSeconds } from "./depth.mjs";
+import { checkVault, draftHasVault, listLaunchedMarkets, prepareFundingAction, prepareResolution, prepareTrade, prepareVault, readPortfolio, readProposalStates, verifyProposalVault } from "./predict.mjs";
 
 const db = new DatabaseSync(process.env.LAUNCH_DB || "launch.sqlite");
 db.exec(`CREATE TABLE IF NOT EXISTS proposals (
@@ -29,6 +29,8 @@ const linkVault = db.prepare("UPDATE proposal_wallet SET vault = ? WHERE proposa
 const deleteDraftWallet = db.prepare("DELETE FROM proposal_wallet WHERE proposal_id = ? AND vault IS NULL");
 const deleteDraftDepth = db.prepare("DELETE FROM proposal_depth WHERE proposal_id = ?");
 const deleteDraft = db.prepare("DELETE FROM proposals WHERE id = ?");
+const updateDraftRules = db.prepare(`UPDATE proposals SET rules = ? WHERE id = ? AND rules = ?
+  AND EXISTS (SELECT 1 FROM proposal_wallet WHERE proposal_id = proposals.id AND vault IS NULL)`);
 const linkedProposals = db.prepare(`SELECT p.id, p.question, w.vault
   FROM proposals p JOIN proposal_wallet w ON p.id = w.proposal_id
   WHERE w.vault IS NOT NULL ORDER BY p.created_at DESC LIMIT 100`);
@@ -89,11 +91,7 @@ async function readProposal(req) {
     throw new Error("Use a public HTTP or HTTPS evidence link");
   }
   const fundingMinutes = fundingWindowMinutes(input);
-  const deadline = resolutionDeadline(rules);
-  if (Number.isNaN(deadline)) throw new Error("Use a valid UTC date and time for the resolution deadline");
-  if (deadline !== null && deadline < Date.now() + (fundingMinutes * 60 + 300) * 1000) {
-    throw new Error("The resolution deadline must leave at least five minutes after the funding window");
-  }
+  vaultTradingSeconds(rules, fundingMinutes);
   return {
     fields: [randomUUID(), question, rules, source.href, new Date().toISOString()],
     depth: { ...estimateLaunchDepth(input), fundingMinutes, fundingHours: fundingMinutes / 60 },
@@ -188,6 +186,34 @@ createServer(async (req, res) => {
     }
   }
   const match = path.match(/^\/api\/v1\/proposals\/([a-f0-9-]+)$/);
+  if (req.method === "PATCH" && match) {
+    const id = match[1];
+    const owner = getWallet.get(id);
+    const row = get.get(id);
+    if (!row || !ownsProposal(req, owner)) return json(res, 404, { error: "Proposal not found" });
+    if (owner.vault) return json(res, 409, { error: "The resolution deadline is locked once the vault is created" });
+    const proposal = withDepth(row);
+    const ruleLine = /^Deadline: [^\r\n]+\r?$/m;
+    let rules;
+    try {
+      const { deadline } = await readJson(req);
+      if (typeof deadline !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(deadline)) {
+        throw new Error("Enter a valid UTC deadline");
+      }
+      if (!ruleLine.test(row.rules)) throw new Error("This draft does not have a structured deadline to edit");
+      rules = row.rules.replace(ruleLine, "Deadline: " + deadline);
+      vaultTradingSeconds(rules, fundingWindowMinutes(proposal.depth));
+    } catch (error) {
+      return json(res, 400, { error: error.message });
+    }
+    try {
+      if (await draftHasVault(proposal)) return json(res, 409, { error: "The resolution deadline is locked because the vault exists on-chain" });
+      if (!updateDraftRules.run(rules, id, row.rules).changes) return json(res, 409, { error: "The proposal changed. Reload the draft and try again." });
+      return json(res, 200, withDepth(get.get(id)));
+    } catch {
+      return json(res, 502, { error: "Unable to verify the draft vault on Solana devnet" });
+    }
+  }
   if (req.method === "DELETE" && match) {
     const id = match[1];
     const owner = getWallet.get(id);

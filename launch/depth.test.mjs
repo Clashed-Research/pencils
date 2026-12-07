@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assessVaultDepth, estimateLaunchDepth, fundingWindowMinutes, resolutionDeadline } from "./depth.mjs";
+import { assessVaultDepth, estimateLaunchDepth, fundingWindowMinutes, resolutionDeadline, vaultTradingSeconds } from "./depth.mjs";
 
 const proposal = { depth: { orderUsdc: 3, maxMovePoints: 5, openingYesPercent: 50 } };
 const raw = (amount) => BigInt(amount) * 1_000_000n;
@@ -76,4 +76,13 @@ test("resolution deadlines preserve UTC and accept historical date-only proposal
   assert.equal(resolutionDeadline("Deadline: 2026-12-31"), Date.UTC(2026, 11, 31, 23, 59, 59));
   assert.equal(resolutionDeadline("No structured deadline"), null);
   assert(Number.isNaN(resolutionDeadline("Deadline: 2026-02-30T12:00:00Z")));
+});
+
+test("the Predict market duration excludes funding and respects both on-chain bounds", () => {
+  const now = Date.UTC(2026, 11, 7, 12);
+  const rules = (offset) => "Deadline: " + new Date(now + offset * 1000).toISOString().replace(".000Z", "Z");
+  assert.equal(vaultTradingSeconds(rules(5 * 60 + 300), 5, now), 300);
+  assert.throws(() => vaultTradingSeconds(rules(5 * 60 + 299), 5, now), /at least 5 minutes/);
+  assert.equal(vaultTradingSeconds(rules(30 * 60 + 30 * 86_400), 30, now), 30 * 86_400);
+  assert.throws(() => vaultTradingSeconds(rules(30 * 60 + 30 * 86_400 + 1), 30, now), /up to 30 days/);
 });

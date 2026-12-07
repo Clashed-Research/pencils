@@ -964,6 +964,7 @@ function vNew(){if(!S.draft)S.draft=blankDraft();const d=S.draft,st=S.wstep;cons
  if(st===2)body=`${calcHTML('newCalc',d,false)}
   <div class="formcard" style="margin-top:14px"><div class="flabel">Funding window</div><div class="row" style="display:flex;flex-wrap:wrap;gap:8px">${[5,15,30,60,180,360,720,1440,4320,10080].map(minutes=>`<button class="btn ${Math.round(d.win*1440)===minutes?'dark':'line'}" data-win="${minutes/1440}">${fundingWindowLabel(minutes)}</button>`).join('')}</div>
   <p class="note">Funding starts when you create the vault. This window is fixed on-chain and is separate from the resolution deadline.</p>
+  <p class="note">Predict requires 5 minutes to 30 days of trading between the end of funding and the resolution deadline.</p>
   <p class="note">After the window closes, Pencils checks Predict's minimum (${PREDICT_MIN} USDC on devnet) and recalculates this target with the real size and split of commitments.</p>
   <div class="wnav"><button class="btn line" data-wstep="1">Back</button><button class="btn dark" data-wstep="3">Next: review</button></div></div>`;
  if(st===3){const tg=Math.floor(depthTarget(d.order,d.move,d.p0/100).V);body=`<div class="formcard review"><dl>

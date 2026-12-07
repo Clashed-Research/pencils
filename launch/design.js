@@ -239,7 +239,11 @@
       button.addEventListener("click", async () => {
         const buttons = [...actions.querySelectorAll("button")];
         buttons.forEach((control) => { control.disabled = true; });
-        try { await perform(); } catch (error) { status.textContent = error.message; }
+        try { await perform(); } catch (error) {
+          status.textContent = /InvalidMarketDuration|0x1793/.test(error.message)
+            ? "Predict requires 5 minutes to 30 days of trading after funding closes. Edit the draft deadline and try again."
+            : error.message;
+        }
         finally { buttons.forEach((control) => { control.disabled = false; }); }
       });
       actions.append(button);
@@ -249,6 +253,25 @@
         + " after the vault is created to commit. This proposal is private to this browser until the vault is confirmed.";
       if (creatorToken(proposal.id)) {
         action("Create vault with wallet", () => createLiveVault(proposal.id));
+        if (proposal.dl) {
+          const editor = document.createElement("details");
+          editor.innerHTML = '<summary>Edit resolution deadline</summary><label class="field">Resolution deadline (UTC)<input type="datetime-local"></label>' +
+            '<p class="note">Allow 5 minutes to 30 days of trading after funding. Check that the YES and NO rules agree with the new deadline.</p>';
+          const input = editor.querySelector("input");
+          input.value = proposal.dl.includes("T") ? proposal.dl.slice(0, 16) : proposal.dl + "T23:59";
+          actions.append(editor);
+          action("Save deadline", async () => {
+            if (!input.value) throw new Error("Enter a UTC date and time");
+            const row = await read(api + "/" + encodeURIComponent(proposal.id), {
+              method: "PATCH", headers: { "Content-Type": "application/json", Authorization: "Bearer " + creatorToken(proposal.id) },
+              body: JSON.stringify({ deadline: input.value.slice(0, 16) + ":00Z" }),
+            });
+            Object.assign(proposal, proposalFromRow(row));
+            rerender();
+            toast("Draft deadline updated");
+          });
+          editor.append(actions.lastElementChild);
+        }
         action("Delete draft", async () => {
           if (!window.confirm("Delete this private proposal draft?")) return;
           await read(api + "/" + encodeURIComponent(proposal.id), {

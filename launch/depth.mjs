@@ -17,6 +17,20 @@ export function resolutionDeadline(rules) {
   return Number.isFinite(timestamp) && new Date(timestamp).toISOString().replace(".000Z", "Z") === utc ? timestamp : NaN;
 }
 
+export function vaultTradingSeconds(rules, fundingMinutes, now = Date.now()) {
+  const deadline = resolutionDeadline(rules);
+  if (deadline === null) return 86_400;
+  if (!Number.isFinite(deadline)) throw new Error("Use a valid UTC date and time for the resolution deadline");
+  const seconds = Math.floor((deadline - now) / 1000) - fundingMinutes * 60;
+  if (seconds < 300) throw new Error("The resolution deadline must leave at least 5 minutes of trading after funding closes.");
+  if (seconds > 30 * 86_400) {
+    const latest = new Date(now + (fundingMinutes * 60 + 30 * 86_400) * 1000).toISOString();
+    throw new Error("Predict allows up to 30 days of trading after funding closes. Set the resolution deadline at or before " +
+      latest.slice(0, 10) + " " + latest.slice(11, 16) + " UTC.");
+  }
+  return seconds;
+}
+
 export function estimateLaunchDepth({ orderUsdc, maxMovePoints, openingYesPercent }) {
   const order = Number(orderUsdc);
   const limit = Number(maxMovePoints);
