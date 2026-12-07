@@ -1,0 +1,65 @@
+import { estimateSwapOutput, phi, phiInv } from "@pm-amm/sdk/math";
+
+export function estimateLaunchDepth({ orderUsdc, maxMovePoints, openingYesPercent }) {
+  const order = Number(orderUsdc);
+  const limit = Number(maxMovePoints);
+  const opening = Number(openingYesPercent);
+  if (!Number.isFinite(order) || order < 1 || order > 10_000) {
+    throw new Error("Use a trade size from 1 to 10,000 USDC");
+  }
+  if (!Number.isFinite(limit) || limit < 1 || limit > 25) {
+    throw new Error("Use a price move limit from 1 to 25 percentage points");
+  }
+  if (!Number.isFinite(opening) || opening < 1 || opening > 99) {
+    throw new Error("Use opening YES odds from 1% to 99%");
+  }
+  const p = opening / 100;
+  const z = phiInv(p);
+  const y = z * p + phi(z);
+  const x = y - z;
+  const reserveScale = Math.max(x, y);
+  function priceMoves(collateral) {
+    const scale = collateral / reserveScale;
+    const moves = ["yes", "no"].map((side) => {
+      const { priceAfter } = estimateSwapOutput(x * scale, y * scale, scale, order * 0.98, side);
+      return 100 * Math.abs(priceAfter - p);
+    });
+    return { yes: moves[0], no: moves[1] };
+  }
+  const fits = (amount) => Object.values(priceMoves(amount)).every((move) => move <= limit);
+  let low = 0;
+  let high = Math.ceil(order);
+  while (!fits(high)) {
+    high *= 2;
+    if (high > 100_000_000) throw new Error("Couldn't estimate a target for these inputs");
+  }
+  while (high - low > 1) {
+    const middle = Math.floor((high + low) / 2);
+    if (fits(middle)) high = middle;
+    else low = middle;
+  }
+  return {
+    orderUsdc: order, maxMovePoints: limit, openingYesPercent: opening,
+    targetUsdc: high, estimatedMovePoints: priceMoves(high),
+  };
+}
+
+export function assessVaultDepth(proposal, vault, chainTime) {
+  const yes = BigInt(vault.yesTotal.toString());
+  const no = BigInt(vault.noTotal.toString());
+  const total = yes + no;
+  const end = Number(vault.commitEndTs.toString());
+  const deadline = Number(vault.marketEndTs.toString()) - 300;
+  const thresholdMet = total >= BigInt(vault.minTotal.toString());
+  const openingYesPercent = total ? Number(yes * 10_000n / total) / 100 : null;
+  const splitSupported = openingYesPercent >= 1 && openingYesPercent <= 99;
+  const estimate = splitSupported ? estimateLaunchDepth({ ...proposal.depth, openingYesPercent }) : null;
+  const depthMet = estimate !== null && total >= BigInt(estimate.targetUsdc) * 1_000_000n;
+  return {
+    status: vault.launched ? "launched" : chainTime < end ? "funding" : chainTime >= deadline
+      ? "expired" : thresholdMet && depthMet ? "ready" : "shortfall",
+    committedUsdcRaw: total.toString(), thresholdMet, depthMet, openingYesPercent,
+    commitEndTs: end, launchDeadlineTs: deadline, estimate,
+    market: vault.launched ? vault.market.toBase58() : null,
+  };
+}

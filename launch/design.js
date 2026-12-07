@@ -1,0 +1,189 @@
+/* Live bindings for the Clashed design handoff. The supplied visual source stays intact. */
+(() => {
+  const isLaunchEntry = location.pathname.startsWith("/launch/");
+  const prefix = isLaunchEntry || location.hostname === "pencils.buzz" || location.hostname === "www.pencils.buzz" ? "/launch" : "";
+  const api = prefix + "/api/v1/proposals";
+  const actionsOnProposal = new Set(["vault", "commit", "launch", "claimlp", "refund", "fail"]);
+  const unavailable = new Set(["dotrade", "claim", "faucet", "ascreator", "simbackers", "closewin"]);
+  const css = document.createElement("style");
+  css.textContent = "details.demo{display:none!important} .chain-switch{position:fixed;right:12px;bottom:12px;z-index:80;display:flex;gap:.6rem;align-items:center;border:1px solid #d5d5de;border-radius:999px;padding:.45rem .75rem;background:#fff;color:#17171c;font:600 13px Geist,system-ui,sans-serif;box-shadow:0 3px 12px #17171c22}.chain-switch a{color:#2b3cff;text-decoration:underline}";
+  document.head.append(css);
+  const switcher = document.createElement("nav");
+  switcher.className = "chain-switch";
+  switcher.setAttribute("aria-label", "Network");
+  switcher.innerHTML = '<span aria-current="true">Solana Devnet</span><a href="/near">NEAR Testnet</a>';
+  document.body.append(switcher);
+  const footer = document.querySelector(".lfoot");
+  if (footer) {
+    footer.textContent = "Pencils runs on Solana devnet. Transactions use test funds.";
+    const legacy = document.createElement("a");
+    legacy.href = "/near";
+    legacy.textContent = "Open legacy NEAR markets and balances";
+    footer.append(" · ", legacy);
+  }
+
+  async function read(url, options) {
+    const response = await fetch(url, options);
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "The request failed");
+    return result;
+  }
+
+  const creatorToken = (id) => localStorage.getItem("launch-owner:" + id);
+  CR.community = { name: "Pencils creator", handle: "Creator", kind: "Creator", color: "#2b3cff" };
+  S.wallet = null;
+  S.bal = 0;
+  S.pos = [];
+  S.claimed = {};
+  S.asCreator = {};
+  S.lpClaimed = {};
+  S.refunded = {};
+  S.banner = false;
+  PR.length = 0;
+  MK.length = 0;
+  let feedError = "";
+  const renderMarkets = vMarkets;
+  const renderMarketCard = marketCard;
+  const renderMarketDetail = vMarket;
+  marketCard = (market) => {
+    if (!market.confirmed) return renderMarketCard(market);
+    const state = { trading: "Trading", resolved: "Resolved", ended: "Awaiting resolution" }[market.status];
+    return `<article class="card">
+      <div class="ctop"><span class="who">Solana Devnet</span><span class="chip ${market.status === "trading" ? "trading" : ""}">${state}</span></div>
+      <h2 class="q">${esc(market.q)}</h2>
+      <div class="cfoot"><span class="mono">${esc(shortA(market.addr))}</span>
+      <a class="btn line" href="${esc(market.href)}">Open market</a></div>
+    </article>`;
+  };
+  vMarket = (market) => market.confirmed
+    ? `<div class="wrap">${marketCard(market)}</div>`
+    : renderMarketDetail(market);
+  vMarkets = (preset) => {
+    const proposals = PR;
+    const launched = new Set(MK.map((market) => market.id));
+    PR = proposals.filter((proposal) => !launched.has(proposal.id));
+    try {
+      return renderMarkets(preset)
+        .replace(/<div><b>[^<]*<\/b>USDC volume<\/div>/, "")
+        .replace(">Most traded</option>", ">Default</option>")
+        .replace(/<option value="deepest"[^>]*>Deepest<\/option>/, "")
+        .replace("Sample markets, creators and numbers for the devnet preview.",
+          esc(feedError || "Listings are verified on Solana devnet. Trading uses test funds."));
+    } finally {
+      PR = proposals;
+    }
+  };
+  const renderHandoff = render;
+  render = function renderLiveDesign() {
+    renderHandoff();
+    if (!CUR.startsWith("p-")) return;
+    const proposal = P(CUR.slice(2));
+    const wrapper = document.querySelector("#app .wrap") || document.querySelector(".wrap");
+    if (!proposal || !wrapper) return;
+    const walletLink = document.createElement("a");
+    walletLink.className = "btn line";
+    walletLink.href = prefix + "/proposals/" + encodeURIComponent(proposal.id);
+    walletLink.textContent = "Open live devnet funding and readiness";
+    wrapper.prepend(walletLink);
+  };
+  rerender();
+
+  function proposalFromRow(row) {
+    const { depth } = row;
+    return {
+      id: row.id, q: row.question, by: creatorToken(row.id) ? "you" : "community",
+      topic: "Communities", order: depth.orderUsdc, move: depth.maxMovePoints,
+      p0: depth.openingYesPercent / 100, status: "proposed", commits: [],
+      ends: 0, created: Date.parse(row.created_at), vault: row.vault,
+      yes: row.rules, no: "See the published resolution rules.", src: row.source,
+      resolver: "See the published resolution rules.", dl: "",
+    };
+  }
+
+  async function refresh() {
+    const rows = (await read(api)).filter((row) => row.depth);
+    PR.splice(0, PR.length, ...rows.map(proposalFromRow));
+    const hash = location.hash.slice(1);
+    if (hash.startsWith("p-") && !P(hash.slice(2))) {
+      const row = await read(api + "/" + encodeURIComponent(hash.slice(2)));
+      if (row.depth) PR.push(proposalFromRow(row));
+    }
+    rerender();
+  }
+
+  async function refreshMarkets() {
+    try {
+      const rows = await read(prefix + "/api/v1/markets");
+      const now = Date.now();
+      MK.splice(0, MK.length, ...rows.map((row) => ({
+        id: row.proposalId, q: row.question, by: P(row.proposalId)?.by || "community",
+        topic: "Communities", confirmed: true,
+        addr: row.address, href: row.path, created: row.startsAt * 1000,
+        dl: new Date(row.endsAt * 1000).toISOString().slice(0, 10),
+        status: row.resolved ? "resolved" : now >= row.endsAt * 1000 ? "ended" : "trading",
+        vol: 0,
+      })));
+      feedError = "";
+    } catch (error) {
+      feedError = error.message;
+    }
+    if (CUR === "markets" || CUR === "funding") rerender();
+  }
+
+  async function publishLive() {
+    const draft = S.draft;
+    if (!draft || !qchecks(draft).every(([, valid]) => valid)) throw new Error("Finish the question and rules first");
+    const row = await read(api, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        question: draft.q,
+        rules: `YES: ${draft.yes}\nNO: ${draft.no}\nDeadline: ${draft.dl}\nResolver: ${draft.resolver}`,
+        source: draft.src, orderUsdc: draft.order, maxMovePoints: draft.move, openingYesPercent: draft.p0,
+      }),
+    });
+    localStorage.setItem("launch-owner:" + row.id, row.creatorToken);
+    PR.unshift(proposalFromRow(row));
+    S.draft = null;
+    S.wstep = 1;
+    go("p-" + row.id);
+    toast("Published on Pencils");
+  }
+
+  let publishing = false;
+  document.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-act],[data-connect],[data-trade]");
+    if (!button) return;
+    const { act, connect, trade, id } = button.dataset;
+    if (!connect && !trade && act !== "publish" && !unavailable.has(act) && !actionsOnProposal.has(act)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    try {
+      if (act === "publish") {
+        if (publishing) return;
+        publishing = true;
+        try { await publishLive(); } finally { publishing = false; }
+      } else if (actionsOnProposal.has(act) && id) {
+        location.assign(prefix + "/proposals/" + encodeURIComponent(id));
+      } else if (connect) {
+        toast("Connect Phantom on a proposal’s devnet wallet page.");
+      } else {
+        toast("This action is not available in the design preview.");
+      }
+    } catch (error) {
+      toast(error.message);
+    }
+  }, true);
+
+  window.addEventListener("hashchange", () => {
+    const hash = location.hash.slice(1);
+    if (hash.startsWith("p-") && !P(hash.slice(2))) refresh().catch((error) => toast(error.message));
+    if (hash === "markets" || hash === "funding") refreshMarkets();
+  });
+  setInterval(() => {
+    if (!document.hidden && (CUR === "markets" || CUR === "funding")) refreshMarkets();
+  }, 20_000);
+  if (!location.hash && isLaunchEntry) history.replaceState(null, "", "#launch");
+  route();
+  refresh().catch((error) => toast(error.message));
+  if (location.hash === "#markets" || location.hash === "#funding") refreshMarkets();
+})();

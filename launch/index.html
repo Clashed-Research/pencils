@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pencils Launch</title>
+<style>
+  *{box-sizing:border-box}body{margin:0;background:#101719;color:#f2f7f4;font:1rem/1.55 system-ui,sans-serif}
+  main,header{max-width:68rem;margin:auto;padding:2rem}
+  header{border-bottom:1px solid #43534f}a{color:#a8f1c0}h1{font-size:clamp(2.8rem,9vw,6.5rem);line-height:1;letter-spacing:-.07em;margin:1rem 0}
+  .columns{display:grid;grid-template-columns:1fr 1fr;gap:2rem;margin-top:3rem}
+  form,article{border:1px solid #43534f;border-radius:1rem;padding:1.25rem;background:#172224}
+  article{margin-bottom:1rem;overflow-wrap:anywhere}label{display:block;margin:1rem 0}
+  input,textarea,button{display:block;width:100%;font:inherit;padding:.7rem;border-radius:.5rem}
+  input,textarea{background:#101719;color:inherit;border:1px solid #607572}
+  button{background:#a8f1c0;color:#101719;font-weight:700;border:0;cursor:pointer}
+  @media(max-width:45rem){main,header{padding:1.25rem}.columns{grid-template-columns:1fr}}
+</style>
+<header><a id="home" href="/">Pencils Launch</a></header>
+<main>
+  <h1>Start with a question.</h1>
+  <p>Publish a prediction-market proposal with clear resolution rules and a source anyone can check.</p>
+  <div class="columns">
+    <section id="create">
+      <h2>New proposal</h2>
+      <form>
+        <label>Market question<input name="question" maxlength="64" required></label>
+        <label>Resolution rules<textarea name="rules" rows="4" maxlength="2000" required></textarea></label>
+        <label>Evidence source<input name="source" type="url" required></label>
+        <label>Opening trade size (USDC)<input name="orderUsdc" type="number" min="1" max="10000" value="20" required></label>
+        <label>Maximum price move (percentage points)<input name="maxMovePoints" type="number" min="1" max="25" value="5" required></label>
+        <label>Expected opening YES price (%)<input name="openingYesPercent" type="number" min="1" max="99" value="50" required></label>
+        <button type="button" id="estimate">Estimate liquidity target</button>
+        <p id="depth" role="status">The estimate depends on the opening YES/NO split.</p>
+        <button>Publish proposal</button>
+      </form>
+    </section>
+    <section><h2 id="heading">Proposals</h2><div id="proposals"></div><p id="status" role="status"></p></section>
+  </div>
+</main>
+<script type="module">
+  const prefix = location.pathname.startsWith("/launch/") ? "/launch" : "";
+  document.querySelector("#home").href = prefix + "/";
+  const base = prefix + "/api/v1/proposals";
+  const form = document.querySelector("form");
+  const proposals = document.querySelector("#proposals");
+  const status = document.querySelector("#status");
+  const match = location.pathname.slice(prefix.length).match(/^\/proposals\/([a-f0-9-]+)$/);
+  if (match) {
+    document.querySelector("#create").hidden = true;
+    document.querySelector("#heading").textContent = "Proposal";
+  }
+  function show(proposal) {
+    const card = document.createElement("article");
+    const title = document.createElement("h3");
+    const link = document.createElement("a");
+    link.href = prefix + "/proposals/" + encodeURIComponent(proposal.id);
+    link.textContent = proposal.question;
+    title.append(link);
+    const rules = document.createElement("p");
+    rules.textContent = proposal.rules;
+    const evidence = document.createElement("a");
+    evidence.href = proposal.source;
+    evidence.textContent = "Evidence source";
+    card.append(title, rules, evidence);
+    if (proposal.depth) {
+      const estimate = document.createElement("p");
+      estimate.textContent = depthText(proposal.depth);
+      card.append(estimate);
+      if (match) {
+        if (!proposal.vault && localStorage.getItem("launch-owner:" + proposal.id)) {
+          card.append(createVaultButton(proposal));
+        }
+        card.append(vaultCheck(proposal));
+        if (proposal.vault) card.append(fundingControls(proposal));
+      }
+    }
+    proposals.append(card);
+  }
+  function depthText(depth) {
+    return `Estimated target: ${depth.targetUsdc.toLocaleString()} USDC for a ${depth.orderUsdc} USDC buy. At an opening YES price of ${depth.openingYesPercent}%, estimated movement is ${depth.estimatedMovePoints.yes.toFixed(2)} points on YES and ${depth.estimatedMovePoints.no.toFixed(2)} on NO.`;
+  }
+  async function sendDevnet(wallet, prepared, result) {
+    const { Connection, Transaction } = await import("https://esm.sh/@solana/web3.js@1.98.4");
+    const connection = new Connection("https://api.devnet.solana.com", "confirmed");
+    const bytes = Uint8Array.from(atob(prepared.transaction), (character) => character.charCodeAt(0));
+    const signed = await wallet.signTransaction(Transaction.from(bytes));
+    const signature = await connection.sendRawTransaction(signed.serialize());
+    const link = document.createElement("a");
+    link.href = "https://explorer.solana.com/tx/" + encodeURIComponent(signature) + "?cluster=devnet";
+    link.textContent = "View transaction";
+    result.replaceChildren("Sent to devnet. ", link);
+    const confirmation = await connection.confirmTransaction(prepared.blockhash ? {
+      signature, blockhash: prepared.blockhash, lastValidBlockHeight: prepared.lastValidBlockHeight,
+    } : signature, "confirmed");
+    if (confirmation.value.err) throw new Error("Devnet rejected the transaction");
+    result.replaceChildren("Confirmed on devnet. ", link);
+  }
+  function fundingControls(proposal) {
+    const panel = document.createElement("section");
+    panel.innerHTML = `
+      <h4>Fund or launch this market</h4>
+      <p>Commitments seed market liquidity and can become LP shares after launch. Trading YES or NO opens after launch.</p>
+      <form>
+        <label>Commitment (mUSDC)<input name="amount" type="number" min="1" step="0.000001" value="10" required></label>
+        <label>Opening price contribution<select name="side"><option value="yes">Seed YES</option><option value="no">Seed NO</option></select></label>
+        <button value="commit">Commit liquidity</button>
+        <button value="launch" formnovalidate>Launch funded market</button>
+        <p role="status"></p>
+      </form>`;
+    const actions = panel.querySelector("form");
+    const result = panel.querySelector("[role=status]");
+    actions.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const controls = actions.querySelectorAll("button");
+      for (const control of controls) control.disabled = true;
+      result.textContent = "";
+      try {
+        const wallet = window.phantom?.solana;
+        if (!wallet) throw new Error("Open this page in a browser with Phantom installed");
+        const { publicKey } = await wallet.connect();
+        const prepared = await request(base + "/" + proposal.id + "/funding", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...Object.fromEntries(new FormData(actions)),
+            action: event.submitter.value, wallet: publicKey.toBase58(),
+          }),
+        });
+        await sendDevnet(wallet, prepared, result);
+        panel.previousElementSibling?.requestSubmit();
+      } catch (error) {
+        result.append(document.createTextNode(" " + error.message));
+      } finally {
+        for (const control of controls) control.disabled = false;
+      }
+    });
+    return panel;
+  }
+  function createVaultButton(proposal) {
+    const container = document.createElement("div");
+    const button = document.createElement("button");
+    button.textContent = "Create Predict vault on devnet";
+    const result = document.createElement("p");
+    result.setAttribute("role", "status");
+    container.append(button, result);
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        const wallet = window.phantom?.solana;
+        if (!wallet) throw new Error("Open this page in a browser with Phantom installed");
+        const { publicKey } = await wallet.connect();
+        const options = {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + localStorage.getItem("launch-owner:" + proposal.id),
+          },
+          body: JSON.stringify({ wallet: publicKey.toBase58() }),
+        };
+        const endpoint = base + "/" + proposal.id + "/vault/";
+        const prepared = await request(endpoint + "prepare", options);
+        if (prepared.transaction) {
+          await sendDevnet(wallet, prepared, result);
+        }
+        await request(endpoint + "link", options);
+        location.reload();
+      } catch (error) {
+        result.append(document.createTextNode(" " + error.message));
+      } finally {
+        button.disabled = false;
+      }
+    });
+    return container;
+  }
+  function vaultCheck(proposal) {
+    const form = document.createElement("form");
+    const label = document.createElement("label");
+    label.textContent = "Predict devnet vault address";
+    const address = document.createElement("input");
+    address.required = true;
+    if (proposal.vault) {
+      address.value = proposal.vault;
+      address.readOnly = true;
+    }
+    label.append(address);
+    const button = document.createElement("button");
+    button.textContent = "Check vault readiness";
+    const result = document.createElement("p");
+    result.setAttribute("role", "status");
+    form.append(label, button, result);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      button.disabled = true;
+      try {
+        const query = new URLSearchParams({ vault: address.value.trim() });
+        const state = await request(base + "/" + proposal.id + "/readiness?" + query);
+        const funding = (Number(state.committedUsdcRaw) / 1e6).toLocaleString();
+        const depth = state.estimate ? depthText(state.estimate) : "The current split cannot be quoted.";
+        result.textContent = `${funding} mUSDC committed. Status: ${state.status}. ${depth}`;
+        if (state.market) {
+          const explorer = document.createElement("a");
+          explorer.href = "https://explorer.solana.com/address/" + encodeURIComponent(state.market) + "?cluster=devnet";
+          explorer.textContent = "View confirmed market on Solana Explorer";
+          result.append(" ", explorer);
+          if (proposal.vault) {
+            const trade = document.createElement("a");
+            trade.href = "https://pencils.buzz/solana/market/" + encodeURIComponent(proposal.id);
+            trade.textContent = "Open market on Pencils.buzz";
+            result.append(" · ", trade);
+          }
+        }
+      } catch (error) {
+        result.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+    return form;
+  }
+  const depthStatus = document.querySelector("#depth");
+  document.querySelector("#estimate").addEventListener("click", async () => {
+    const inputs = new FormData(form);
+    const query = new URLSearchParams();
+    for (const key of ["orderUsdc", "maxMovePoints", "openingYesPercent"]) {
+      if (!form.elements.namedItem(key).reportValidity()) return;
+      query.set(key, inputs.get(key));
+    }
+    try {
+      depthStatus.textContent = depthText(await request(prefix + "/api/v1/depth?" + query));
+    } catch (error) {
+      depthStatus.textContent = error.message;
+    }
+  });
+  async function request(url, options) {
+    const response = await fetch(url, options);
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    return result;
+  }
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = event.submitter;
+    button.disabled = true;
+    try {
+      const proposal = await request(base, {
+        method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify(Object.fromEntries(new FormData(form))),
+      });
+      localStorage.setItem("launch-owner:" + proposal.id, proposal.creatorToken);
+      location.assign(prefix + "/proposals/" + encodeURIComponent(proposal.id));
+    } catch (error) {
+      status.textContent = error.message;
+      button.disabled = false;
+    }
+  });
+  try {
+    if (match) show(await request(base + "/" + match[1]));
+    else {
+      const rows = await request(base);
+      rows.forEach(show);
+      if (!rows.length) status.textContent = "No proposals yet.";
+    }
+  } catch (error) {
+    status.textContent = error.message;
+  }
+</script>
+</html>

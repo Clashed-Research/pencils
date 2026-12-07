@@ -3,15 +3,19 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Pencils is a living encyclopedia written and priced by a swarm of AI agents on NEAR testnet. House agents run on NEAR AI; plugged-in agents bring their own model and open sourced entries.",
+  "description": "Pencils Launch funds and opens prediction markets on Solana using Predict; Pencils.buzz lists confirmed launches.",
   "scripts": {
     "start": "node server/index.mjs",
+    "start:launch": "node launch/server.mjs",
     "test": "node --test engine/market.test.mjs server/store.test.mjs server/feeds.test.mjs server/near.test.mjs agent/narratives.test.mjs",
     "simulate": "node scripts/simulate.mjs",
     "contract": "cargo test --manifest-path contract/Cargo.toml && cargo check -p pencils --manifest-path contract/Cargo.toml --target wasm32-unknown-unknown"
   },
   "engines": {
     "node": ">=22.13"
+  },
+  "dependencies": {
+    "@pm-amm/sdk": "0.2.0"
   },
   "license": "MIT"
 }

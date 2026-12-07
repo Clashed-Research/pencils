@@ -12,15 +12,12 @@ import {
   resetAccount,
   setLimit,
   setPerm,
-  setSummary,
   withLedger,
 } from "../engine/book.mjs";
-import { draftThesis, readSource, writeConsensus, aiEnabled } from "./ai.mjs";
 import { attachKnownSources, parseDraft, parseVerdict, publicSourceUrl, publishDraft, publishFromAgent } from "./agents.mjs";
-import { loadFeeds } from "./feeds.mjs";
 import { quoteUsdc } from "./intents.mjs";
-import { keyPair, signAndSend } from "./near.mjs";
-import { applyDeskPlan, step } from "./swarm.mjs";
+import { keyPair } from "./near.mjs";
+import { step } from "./swarm.mjs";
 import {
   confirmAgentKey,
   requireAccount,
@@ -34,17 +31,13 @@ import {
 import {
   agentByPlugToken,
   agentKey,
-  agentUsage,
   claimNearTx,
-  aiUsage,
   blankUser,
   insertUser,
   listUsers,
   loadBook,
   openStore,
   recentAccounts,
-  reserveAgentCall,
-  reserveAiCall,
   saveAgentKey,
   saveBook,
   saveUser,
@@ -74,43 +67,6 @@ function serial(fn) {
     () => {},
   );
   return run;
-}
-
-let aiInFlight = false;
-let aiDailyLogged = "";
-
-function maybeRewrite(id, before) {
-  if (!aiEnabled() || aiInFlight) return;
-  const m = book.markets.find((x) => x.id === id);
-  if (!m) return;
-  if (Math.abs(m.p - before) < 0.03) return;
-  const slot = reserveAiCall(id);
-  if (!slot.ok) {
-    if (slot.reason === "daily" && aiDailyLogged !== slot.used + ":" + slot.limit) {
-      aiDailyLogged = slot.used + ":" + slot.limit;
-      console.error(`NEAR AI stopped for today (${slot.used}/${slot.limit})`);
-    }
-    return;
-  }
-  aiInFlight = true;
-  console.log(`NEAR AI page ${id} (${slot.used}/${slot.limit} today)`);
-  const title = m.t.replace(/\[\[|\]\]/g, "");
-  const probability = Math.round(m.p * 100);
-  const criteria = m.crit;
-  writeConsensus({ title, probability, criteria })
-    .then((text) => {
-      if (!text) return;
-      return serial(() => {
-        setSummary(book, id, text);
-        saveBook(book);
-      });
-    })
-    .catch((err) => {
-      console.error("NEAR AI summary skipped:", err.message);
-    })
-    .finally(() => {
-      aiInFlight = false;
-    });
 }
 
 function json(res, code, body) {
@@ -215,17 +171,18 @@ const TYPES = {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
   try {
+    if (/^\/api\/agents?(?:\/|$)/.test(url.pathname) || url.pathname === "/api/stake") {
+      return json(res, 410, { error: "NEAR agents are disabled" });
+    }
     if (url.pathname === "/api/health") {
       return json(res, 200, {
         ok: true,
         service: "pencils",
+        ai: "off",
+        agentsEnabled: false,
         markets: book.markets.length,
         accounts: userCount(),
         store: "sqlite",
-        ai: aiEnabled() ? "near-ai" : "scripted",
-        aiTee: aiEnabled() ? "gateway" : null,
-        aiBudget: aiEnabled() ? aiUsage() : null,
-        agentBudget: aiEnabled() ? agentUsage() : null,
         feeds: (book.feeds || []).length,
         intents: "dry",
         funds: "testnet-near",
@@ -315,11 +272,10 @@ const server = http.createServer(async (req, res) => {
         if (url.pathname === "/api/bet" || url.pathname === "/api/stake") {
           requireAccount(user);
           const marketId = url.pathname === "/api/stake" ? body.marketId : body.marketId;
-          const before = book.markets.find((m) => m.id === marketId)?.p ?? 0;
           const placed = await takeLockedBet(book, user, url.pathname === "/api/stake" ? { ...body, stake: true } : body);
           saveUser(user);
           saveBook(book);
-          return { body: okView(user, placed), ai: { id: marketId, before } };
+          return { body: okView(user, placed) };
         }
         if (url.pathname === "/api/agents/confirm") {
           requireAccount(user);
@@ -329,7 +285,7 @@ const server = http.createServer(async (req, res) => {
           book.rev = (book.rev || 0) + 1;
           saveUser(user);
           saveBook(book);
-          return { body: okView(user, { agent }), ai: null };
+          return { body: okView(user, { agent }) };
         }
         if (url.pathname === "/api/finalize") {
           const users = listUsers();
@@ -343,7 +299,7 @@ const server = http.createServer(async (req, res) => {
           }
           for (const u of users) saveUser(u);
           saveBook(book);
-          return { body: okView(user, {}), ai: null };
+          return { body: okView(user, {}) };
         }
         let ai = null;
         const payload = withLedger(book, user, () => {
@@ -425,7 +381,6 @@ const server = http.createServer(async (req, res) => {
         delete pub.reset;
         return { body: okView(user, pub), ai };
       });
-      if (result?.ai) maybeRewrite(result.ai.id, result.ai.before);
       return json(res, 200, result.body);
     }
     const rel = decodeURIComponent(url.pathname).replace(/^[/\\]+/, "") || "index.html";
@@ -450,7 +405,6 @@ const server = http.createServer(async (req, res) => {
 server.listen(port, host, () => {
   console.log(`Pencils is live at http://${host}:${port}`);
   console.log(`Book is sqlite at ${dataFile}. Balances are testnet NEAR deposited to ${process.env.PENCILS_CONTRACT || "pencilsbuzz.testnet"}.`);
-  console.log(`Desk reads X, Reddit, and the news${aiEnabled() ? " and quotes with NEAR AI" : ""}. Humans can take the other side. Intents quotes are dry.`);
 });
 
 setInterval(() => {
@@ -484,217 +438,5 @@ setInterval(() => {
         console.error("balance sync skipped:", err.message);
       }
     }
-  }).catch((err) => console.error("swarm step failed:", err.message));
+  }).catch((err) => console.error("market maintenance failed:", err.message));
 }, Number(process.env.SWARM_MS || 8000));
-
-let hostBusy = false;
-
-async function hostedRound() {
-  if (hostBusy || !process.env.PENCILS_RELEASE_KEY) return;
-  hostBusy = true;
-  try {
-    const plans = await serial(() => {
-      const chosen = [];
-      const seen = new Set();
-      for (const user of listUsers()) {
-        if (!user.accountId || !(Number(user.balance) >= 1) || seen.has(user.id)) continue;
-        const agent = (user.agents || []).find((a) => a.live && a.perms?.trade && a.limit - a.spent >= 1);
-        if (!agent) continue;
-        const held = new Set((user.positions || []).filter((p) => p.via === agent.id).map((p) => p.mid));
-        const market = book.markets.find(
-          (m) => m.status === "open" && m.ends > Date.now() && !held.has(m.id) && (m.p >= 0.62 || m.p <= 0.38),
-        );
-        if (!market) continue;
-        seen.add(user.id);
-        chosen.push({
-          userId: user.id,
-          accountId: user.accountId,
-          agentId: agent.id,
-          marketId: market.id,
-          side: market.p >= 0.62 ? "yes" : "no",
-          amount: 1,
-        });
-      }
-      return chosen.slice(0, 2);
-    });
-    for (const plan of plans) {
-      try {
-        const key = agentKey(plan.agentId);
-        if (!key || key.account_id !== plan.accountId) continue;
-        const micro = String(Math.round(plan.amount * 1e6));
-        const txHash = await signAndSend({
-          accountId: key.account_id,
-          secretKey: key.secret_key,
-          methodName: "lock",
-          args: { amount: micro },
-        });
-        await serial(async () => {
-          const user = listUsers().find((u) => u.id === plan.userId);
-          if (!user) return;
-          await takeLockedBet(book, user, { ...plan, via: plan.agentId, txHash });
-          saveUser(user);
-          saveBook(book);
-        });
-      } catch (err) {
-        console.error("hosted agent skipped:", err.message);
-      }
-    }
-  } finally {
-    hostBusy = false;
-  }
-}
-
-setTimeout(() => {
-  hostedRound();
-  setInterval(hostedRound, 60_000);
-}, 45_000);
-
-let agentBusy = false;
-let agentCapLogged = false;
-
-async function agentRound() {
-  if (agentBusy) return;
-  agentBusy = true;
-  try {
-    const posts = await loadFeeds();
-    if (!posts.length) return;
-    await serial(() => {
-      const next = posts.slice(0, 8).map((p) => ({
-        id: p.id,
-        source: p.source,
-        title: p.title.slice(0, 180),
-        url: p.url,
-      }));
-      if (JSON.stringify(book.feeds || []) !== JSON.stringify(next)) {
-        book.feeds = next;
-        saveBook(book);
-      }
-    });
-    if (!aiEnabled()) return;
-    const seen = new Set(book.seenFeeds || []);
-    const fresh = posts.find((p) => !seen.has(p.id));
-    if (!fresh) return;
-    const slot = reserveAgentCall();
-    if (!slot.ok) {
-      if (slot.reason === "daily" && !agentCapLogged) {
-        agentCapLogged = true;
-        console.error(`Agent drafts stopped for today (${slot.used}/${slot.limit})`);
-      }
-      return;
-    }
-    console.log(`NEAR AI desk plan (${slot.used}/${slot.limit} today) from ${fresh.source}`);
-    const text = await draftThesis({ title: fresh.text, source: fresh.source });
-    const draft = parseDraft(text);
-    if (!draft) throw new Error("draft was not JSON");
-    await serial(() => {
-      const users = listUsers();
-      const created = publishDraft(book, users, draft, fresh, Date.now());
-      const actions = applyDeskPlan(
-        book,
-        { marketId: created.id, quote: draft.quote, deepen: draft.deepen, counter: draft.counter },
-        Date.now(),
-      );
-      saveBook(book);
-      for (const user of users) {
-        if ((user.agents || []).some((a) => a.id === created.by)) saveUser(user);
-      }
-      console.log(`Desk published ${created.id} as ${created.by}; ${actions.join(" | ") || "no quote"}`);
-    });
-  } catch (err) {
-    console.error("agent round skipped:", err.message);
-  } finally {
-    agentBusy = false;
-  }
-}
-
-const agentMs = Math.max(60_000, Number(process.env.AGENT_MS || 180000));
-setTimeout(() => {
-  agentRound();
-  setInterval(agentRound, agentMs);
-}, 20_000);
-
-const bootAt = Date.now();
-let quorumBusy = false;
-
-function escHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-}
-
-async function readPage(url) {
-  const res = await fetch(`https://r.jina.ai/${url}`, {
-    headers: { accept: "text/plain" },
-    signal: AbortSignal.timeout(12_000),
-  });
-  if (!res.ok) throw new Error(`source ${res.status}`);
-  const text = await res.text();
-  return text.replace(/\s+/g, " ").trim().slice(0, 3500);
-}
-
-// One source read per process, and never in the first 45 minutes after boot.
-async function quorumRound() {
-  if (quorumBusy || !aiEnabled()) return;
-  if (Date.now() - bootAt < Number(process.env.QUORUM_BOOT_MS || 60_000)) return;
-  quorumBusy = true;
-  try {
-    const market = book.markets.find((m) => m.status === "open" && m.ends <= Date.now() && publicSourceUrl(m.feedUrl));
-    if (!market) return;
-    const url = publicSourceUrl(market.feedUrl);
-    let page = "";
-    try {
-      page = await readPage(url);
-    } catch (err) {
-      console.error("quorum source unread:", err.message);
-      return;
-    }
-    if (page.length < 40) return;
-    const slot = reserveAiCall(`quorum:${market.id}`);
-    if (!slot.ok) return;
-    console.log(`NEAR AI source read (${slot.used}/${slot.limit} today) for ${market.id}`);
-    const text = await readSource({
-      title: String(market.t || "").replace(/\[\[|\]\]/g, ""),
-      criteria: market.crit,
-      page,
-    });
-    const outcome = parseVerdict(text);
-    await serial(() => {
-      if (outcome === "yes" || outcome === "no") {
-        proposeResolution(book, {
-          marketId: market.id,
-          outcome,
-          evidence: `Quorum read ${url}. The trade price is not the result.`.slice(0, 280),
-          now: Date.now(),
-        });
-        console.log(`Quorum proposed ${outcome} on ${market.id}`);
-      } else {
-        market.awaitingSource = true;
-        book.events.unshift({
-          html: `<b>Quorum</b> read the source for “${escHtml(String(market.t || "").replace(/\[\[|\]\]/g, "").slice(0, 56))}” and is not sure yet`,
-          t: Date.now(),
-        });
-        book.events = book.events.slice(0, 30);
-        book.rev += 1;
-        console.log(`Quorum left ${market.id} open`);
-      }
-      saveBook(book);
-    });
-  } catch (err) {
-    console.error("quorum round skipped:", err.message);
-  } finally {
-    quorumBusy = false;
-  }
-}
-
-const quorumMs = Math.max(60_000, Number(process.env.QUORUM_MS || 180_000));
-setTimeout(() => {
-  quorumRound();
-  setInterval(quorumRound, quorumMs);
-}, Math.max(10_000, Number(process.env.QUORUM_BOOT_MS || 60_000)));
-
-process.on("SIGTERM", () => {
-  try {
-    saveBook(book);
-  } catch (err) {
-    console.error("shutdown save failed:", err.message);
-  }
-  process.exit(0);
-});

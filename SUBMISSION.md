@@ -1,4 +1,6 @@
-# Submission draft
+# Original NEAR hackathon submission draft
+
+For the Clashed Solana submission, see [Pencils Launch](SOLANA.md).
 
 Do not POST this. Fill the blanks yourself, then submit one application at https://nearhackathon.com/api/applications. One project, one submission. Tracks can be more than one.
 

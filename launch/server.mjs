@@ -1,0 +1,204 @@
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
+import { estimateLaunchDepth } from "./depth.mjs";
+import { checkVault, listLaunchedMarkets, prepareFundingAction, prepareVault, verifyProposalVault } from "./predict.mjs";
+
+const db = new DatabaseSync(process.env.LAUNCH_DB || "launch.sqlite");
+db.exec(`CREATE TABLE IF NOT EXISTS proposals (
+  id TEXT PRIMARY KEY, question TEXT NOT NULL, rules TEXT NOT NULL,
+  source TEXT NOT NULL, created_at TEXT NOT NULL
+)`);
+const list = db.prepare("SELECT * FROM proposals ORDER BY created_at DESC LIMIT 100");
+const get = db.prepare("SELECT * FROM proposals WHERE id = ?");
+const insert = db.prepare("INSERT INTO proposals VALUES (?, ?, ?, ?, ?)");
+db.exec(`CREATE TABLE IF NOT EXISTS proposal_depth (
+  proposal_id TEXT PRIMARY KEY REFERENCES proposals(id), estimate TEXT NOT NULL
+)`);
+const getDepth = db.prepare("SELECT estimate FROM proposal_depth WHERE proposal_id = ?");
+const insertDepth = db.prepare("INSERT INTO proposal_depth VALUES (?, ?)");
+db.exec(`CREATE TABLE IF NOT EXISTS proposal_wallet (
+  proposal_id TEXT PRIMARY KEY REFERENCES proposals(id),
+  token_hash BLOB NOT NULL, vault TEXT UNIQUE
+)`);
+const getWallet = db.prepare("SELECT token_hash, vault FROM proposal_wallet WHERE proposal_id = ?");
+const insertWallet = db.prepare("INSERT INTO proposal_wallet (proposal_id, token_hash) VALUES (?, ?)");
+const linkVault = db.prepare("UPDATE proposal_wallet SET vault = ? WHERE proposal_id = ? AND vault IS NULL");
+const linkedProposals = db.prepare(`SELECT p.id, p.question, w.vault
+  FROM proposals p JOIN proposal_wallet w ON p.id = w.proposal_id
+  WHERE w.vault IS NOT NULL ORDER BY p.created_at DESC LIMIT 100`);
+let marketFeed;
+let marketFeedRequest;
+async function readMarketFeed() {
+  if (marketFeed && Date.now() - marketFeed.at < 15_000) return marketFeed.rows;
+  marketFeedRequest ??= listLaunchedMarkets(linkedProposals.all()).then((rows) => {
+    marketFeed = { rows, at: Date.now() };
+    return rows;
+  }).finally(() => { marketFeedRequest = undefined; });
+  return marketFeedRequest;
+}
+const tokenHash = (token) => createHash("sha256").update(token).digest();
+function withDepth(proposal) {
+  const record = getDepth.get(proposal.id);
+  return { ...proposal, depth: record ? JSON.parse(record.estimate) : null, vault: getWallet.get(proposal.id)?.vault ?? null };
+}
+const page = await readFile(new URL("./index.html", import.meta.url));
+const handoffSource = await readFile(new URL("./handoff.html", import.meta.url), "utf8");
+const designScript = await readFile(new URL("./design.js", import.meta.url), "utf8");
+const designAnchor = /route\(\);\r?\n}\r?\n\r?\n<\/script>/;
+if (!designAnchor.test(handoffSource)) throw new Error("Pencils handoff script boundary not found");
+const handoff = handoffSource
+  .replace("dep:m.status==='trading'?", "dep:!m.confirmed&&m.status==='trading'?")
+  .replace(designAnchor, () => `route();\n${designScript}\n}\n</script>`);
+const marketPage = await readFile(new URL("./market.html", import.meta.url));
+
+function json(res, status, value) {
+  res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+  res.end(JSON.stringify(value));
+}
+
+async function readJson(req) {
+  if (!req.headers["content-type"]?.startsWith("application/json")) throw new Error("Expected JSON");
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of req) {
+    length += chunk.length;
+    if (length > 10_000) throw new Error("Proposal is too large");
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks));
+}
+
+async function readProposal(req) {
+  const input = await readJson(req);
+  const question = String(input.question ?? "").trim();
+  const rules = String(input.rules ?? "").trim();
+  const source = new URL(input.source);
+  if (!question || Buffer.byteLength(question) > 64) throw new Error("Use a question of 1 to 64 bytes");
+  if (!rules || rules.length > 2000) throw new Error("Add up to 2,000 characters of resolution rules");
+  if (!["http:", "https:"].includes(source.protocol) || source.username || source.password) {
+    throw new Error("Use a public HTTP or HTTPS evidence link");
+  }
+  return {
+    fields: [randomUUID(), question, rules, source.href, new Date().toISOString()],
+    depth: estimateLaunchDepth(input),
+  };
+}
+
+createServer(async (req, res) => {
+  const { pathname: path, searchParams } = new URL(req.url, "http://localhost");
+  if (req.method === "GET" && path === "/api/v1/markets") {
+    try {
+      return json(res, 200, await readMarketFeed());
+    } catch {
+      return json(res, 503, { error: "Solana market listings are temporarily unavailable" });
+    }
+  }
+  if (req.method === "GET" && (path === "/" || path === "/design")) {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff" });
+    return res.end(handoff);
+  }
+  if (path === "/api/v1/depth" && req.method === "GET") {
+    try {
+      return json(res, 200, estimateLaunchDepth(Object.fromEntries(searchParams)));
+    } catch (error) {
+      return json(res, 400, { error: error.message });
+    }
+  }
+  if (path === "/api/v1/proposals") {
+    if (req.method === "GET") return json(res, 200, list.all().map(withDepth));
+    if (req.method === "POST") {
+      let proposal;
+      try {
+        proposal = await readProposal(req);
+      } catch (error) {
+        return json(res, 400, { error: error.message });
+      }
+      const { fields, depth } = proposal;
+      const creatorToken = randomBytes(32).toString("hex");
+      db.exec("BEGIN");
+      try {
+        insert.run(...fields);
+        insertDepth.run(fields[0], JSON.stringify(depth));
+        insertWallet.run(fields[0], tokenHash(creatorToken));
+        db.exec("COMMIT");
+      } catch {
+        db.exec("ROLLBACK");
+        return json(res, 500, { error: "Could not save the proposal" });
+      }
+      return json(res, 201, { ...withDepth(get.get(fields[0])), creatorToken });
+    }
+  }
+  const walletAction = path.match(/^\/api\/v1\/proposals\/([a-f0-9-]+)\/vault\/(prepare|link)$/);
+  if (req.method === "POST" && walletAction) {
+    const [, id, action] = walletAction;
+    const owner = getWallet.get(id);
+    const token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+    if (!owner || !token || !timingSafeEqual(owner.token_hash, tokenHash(token))) {
+      return json(res, 403, { error: "Open this proposal in the browser that published it" });
+    }
+    if (owner.vault) return json(res, 200, { vault: owner.vault, transaction: null });
+    let body;
+    try {
+      body = await readJson(req);
+      if (typeof body?.wallet !== "string") throw new Error("Connect a Solana wallet");
+    } catch (error) {
+      return json(res, 400, { error: error.message });
+    }
+    const proposal = withDepth(get.get(id));
+    try {
+      if (action === "prepare") return json(res, 200, await prepareVault(proposal, body.wallet));
+      const vault = await verifyProposalVault(proposal, body.wallet);
+      linkVault.run(vault, id);
+      return json(res, 200, { vault });
+    } catch (error) {
+      return json(res, error.status || 502, { error: error.status ? error.message : "Unable to verify the devnet transaction" });
+    }
+  }
+  const match = path.match(/^\/api\/v1\/proposals\/([a-f0-9-]+)$/);
+  if (req.method === "GET" && match) {
+    const proposal = get.get(match[1]);
+    return proposal
+      ? json(res, 200, withDepth(proposal))
+      : json(res, 404, { error: "Proposal not found" });
+  }
+  const readiness = path.match(/^\/api\/v1\/proposals\/([a-f0-9-]+)\/readiness$/);
+  const funding = path.match(/^\/api\/v1\/proposals\/([a-f0-9-]+)\/funding$/);
+  if (req.method === "POST" && funding) {
+    const row = get.get(funding[1]);
+    if (!row) return json(res, 404, { error: "Proposal not found" });
+    let body;
+    try {
+      body = await readJson(req);
+      if (typeof body?.wallet !== "string") throw new Error("Connect a Solana wallet");
+    } catch (error) {
+      return json(res, 400, { error: error.message });
+    }
+    try {
+      return json(res, 200, await prepareFundingAction(withDepth(row), body));
+    } catch (error) {
+      return json(res, error.status || 502, { error: error.status ? error.message : "Unable to build the devnet transaction" });
+    }
+  }
+  if (req.method === "GET" && readiness) {
+    const row = get.get(readiness[1]);
+    if (!row) return json(res, 404, { error: "Proposal not found" });
+    const proposal = withDepth(row);
+    if (!proposal.depth) return json(res, 422, { error: "This proposal has no depth settings" });
+    try {
+      return json(res, 200, await checkVault(proposal, proposal.vault ?? searchParams.get("vault")));
+    } catch (error) {
+      return json(res, error.status || 502, { error: error.status ? error.message : "Unable to read the devnet vault" });
+    }
+  }
+  if (req.method === "GET" && (path === "/classic" || /^\/proposals\/[a-f0-9-]+$/.test(path))) {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff" });
+    return res.end(page);
+  }
+  if (req.method === "GET" && /^\/solana\/market\/[a-f0-9-]+$/.test(path)) {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff" });
+    return res.end(marketPage);
+  }
+  return json(res, 404, { error: "Not found" });
+}).listen(Number(process.env.LAUNCH_PORT || 8788), process.env.LAUNCH_HOST || "127.0.0.1");

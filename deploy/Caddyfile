@@ -1,7 +1,26 @@
 # pencils.buzz and www get a certificate once the A record points here.
 # The bare IP stays on HTTP until that DNS change is live.
 pencils.buzz, www.pencils.buzz {
-	reverse_proxy 127.0.0.1:8787
+	redir /launch /launch/ 308
+	handle_path /launch/* {
+		reverse_proxy 127.0.0.1:8788
+	}
+	@solanaHome path /
+	handle @solanaHome {
+		reverse_proxy 127.0.0.1:8788
+	}
+	@legacyNear path /near /near/
+	handle @legacyNear {
+		rewrite * /index.html
+		reverse_proxy 127.0.0.1:8787
+	}
+	@solana path /solana/* /api/v1/proposals/*
+	handle @solana {
+		reverse_proxy 127.0.0.1:8788
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8787
+	}
 }
 
 http://18.234.130.106 {

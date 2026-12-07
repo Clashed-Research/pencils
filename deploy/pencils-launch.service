@@ -1,0 +1,23 @@
+[Unit]
+Description=Pencils Launch
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/pencils-launch
+Environment=NODE_ENV=production
+Environment=LAUNCH_HOST=127.0.0.1
+Environment=LAUNCH_PORT=8788
+Environment=LAUNCH_DB=/var/lib/pencils-launch/launch.sqlite
+EnvironmentFile=-/etc/pencils-launch.env
+ExecStart=/usr/local/bin/node --disable-warning=ExperimentalWarning /opt/pencils-launch/launch/server.mjs
+StateDirectory=pencils-launch
+User=pencils
+Group=pencils
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solana market · Pencils</title>
+<style>
+  body { background: #101719; color: #f2f7f4; font: 1rem/1.6 system-ui, sans-serif; margin: 0; }
+  main { max-width: 45rem; margin: auto; padding: 2rem; }
+  a { color: #a8f1c0; }
+  h1 { font-size: clamp(2rem, 6vw, 4rem); line-height: 1.1; }
+  dt { font-weight: 700; }
+  dd { margin: 0 0 1rem; overflow-wrap: anywhere; }
+</style>
+<main>
+  <a href="/">Pencils.buzz</a>
+  <h1 id="question">Solana prediction market</h1>
+  <p role="status" id="status">Checking the launch on Solana devnet.</p>
+  <dl id="details" hidden>
+    <dt>Resolution rules</dt><dd id="rules"></dd>
+    <dt>Evidence</dt><dd><a id="source">View evidence source</a></dd>
+    <dt>Confirmed market</dt><dd><a id="address"></a></dd>
+  </dl>
+  <p><a id="trade" hidden>Trade on the Predict devnet app</a></p>
+</main>
+<script type="module">
+  const byId = (id) => document.getElementById(id);
+  async function read(url) {
+    const response = await fetch(url);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Market information is unavailable");
+    return data;
+  }
+  try {
+    const id = location.pathname.split("/").at(-1);
+    const api = "/api/v1/proposals/" + encodeURIComponent(id);
+    const proposal = await read(api);
+    byId("question").textContent = proposal.question;
+    if (!proposal.vault) throw new Error("This proposal has no confirmed vault yet.");
+    const state = await read(api + "/readiness");
+    if (state.status !== "launched" || !state.market) throw new Error("This market has not launched yet.");
+    byId("rules").textContent = proposal.rules;
+    byId("source").href = proposal.source;
+    byId("address").href = "https://explorer.solana.com/address/" + encodeURIComponent(state.market) + "?cluster=devnet";
+    byId("address").textContent = state.market;
+    byId("details").hidden = false;
+    byId("status").textContent = "Confirmed on Solana devnet. Trades use test funds.";
+    if (state.marketId) {
+      byId("trade").href = "https://pm-amm-devnet.vercel.app/market/" + encodeURIComponent(state.marketId);
+      byId("trade").hidden = false;
+    }
+  } catch (error) {
+    byId("status").textContent = error.message;
+  }
+</script>
+</html>
