@@ -14,7 +14,12 @@ const connection = new Connection("https://api.devnet.solana.com", {
 function predictClient() {
   const configuredMint = process.env.PREDICT_DEVNET_MINT;
   if (!configuredMint) throw Object.assign(new Error("Devnet collateral mint is not configured"), { status: 503 });
-  const mint = new PublicKey(configuredMint);
+  let mint;
+  try {
+    mint = new PublicKey(configuredMint);
+  } catch {
+    throw Object.assign(new Error("Pencils Devnet collateral mint configuration is invalid"), { status: 503 });
+  }
   return { mint, client: PmAmmClient.readOnly(connection, program, mint) };
 }
 
