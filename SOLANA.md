@@ -27,6 +27,7 @@ for (const market of markets) {
 | `path` | Open the market on Pencils.buzz using the relative URL |
 
 Trading close and the published resolution deadline are separate fields. Use the readiness response for the trade state and earliest resolution time.
+Creators can optionally choose an earlier UTC trading close when a later resolution deadline would exceed Predict’s 30-day trading limit. Use the market account’s `endsAt` for the confirmed trading close.
 
 ## Public reads
 

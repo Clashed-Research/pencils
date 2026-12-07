@@ -91,10 +91,12 @@ function proposalFields(input) {
     throw new Error("Use a public HTTP or HTTPS evidence link");
   }
   const fundingMinutes = fundingWindowMinutes(input);
-  vaultTradingSeconds(rules, fundingMinutes);
+  const tradingClose = input.tradingClose ?? null;
+  if (tradingClose !== null && typeof tradingClose !== "string") throw new Error("Use a valid UTC trading close");
+  vaultTradingSeconds(rules, fundingMinutes, Date.now(), tradingClose);
   const topic = typeof input.topic === "string" ? input.topic.trim().slice(0, 40) : "Communities";
   return { fields: [question, rules, source.href],
-    depth: { ...estimateLaunchDepth(input), fundingMinutes, fundingHours: fundingMinutes / 60, topic } };
+    depth: { ...estimateLaunchDepth(input), fundingMinutes, fundingHours: fundingMinutes / 60, topic, tradingClose } };
 }
 
 createServer(async (req, res) => {
@@ -205,7 +207,7 @@ createServer(async (req, res) => {
           throw new Error("Enter a valid UTC deadline for this draft");
         }
         const rules = row.rules.replace(ruleLine, "Deadline: " + deadline);
-        vaultTradingSeconds(rules, fundingWindowMinutes(proposal.depth));
+        vaultTradingSeconds(rules, fundingWindowMinutes(proposal.depth), Date.now(), proposal.depth.tradingClose);
         update = { fields: [row.question, rules, row.source], depth: proposal.depth };
       } else {
         update = proposalFields(input);

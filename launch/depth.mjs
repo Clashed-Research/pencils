@@ -12,20 +12,27 @@ export function resolutionDeadline(rules) {
   const value = /^Deadline: ([^\r\n]+)\r?$/m.exec(rules)?.[1];
   if (value === undefined) return null;
   const utc = /^\d{4}-\d{2}-\d{2}$/.test(value) ? value + "T23:59:59Z" : value;
+  return utcInstant(utc);
+}
+
+function utcInstant(utc) {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(utc)) return NaN;
   const timestamp = Date.parse(utc);
   return Number.isFinite(timestamp) && new Date(timestamp).toISOString().replace(".000Z", "Z") === utc ? timestamp : NaN;
 }
 
-export function vaultTradingSeconds(rules, fundingMinutes, now = Date.now()) {
+export function vaultTradingSeconds(rules, fundingMinutes, now = Date.now(), tradingClose = null) {
   const deadline = resolutionDeadline(rules);
-  if (deadline === null) return 86_400;
-  if (!Number.isFinite(deadline)) throw new Error("Use a valid UTC date and time for the resolution deadline");
-  const seconds = Math.floor((deadline - now) / 1000) - fundingMinutes * 60;
-  if (seconds < 300) throw new Error("The resolution deadline must leave at least 5 minutes of trading after funding closes.");
+  if (deadline !== null && !Number.isFinite(deadline)) throw new Error("Use a valid UTC date and time for the resolution deadline");
+  const close = tradingClose === null ? deadline : utcInstant(tradingClose);
+  if (close === null) return 86_400;
+  if (!Number.isFinite(close)) throw new Error("Use a valid UTC date and time for trading close");
+  if (deadline === null || close > deadline) throw new Error("Trading must close by the published resolution deadline");
+  const seconds = Math.floor((close - now) / 1000) - fundingMinutes * 60;
+  if (seconds < 300) throw new Error("Trading close must leave at least 5 minutes of trading after funding closes.");
   if (seconds > 30 * 86_400) {
     const latest = new Date(now + (fundingMinutes * 60 + 30 * 86_400) * 1000).toISOString();
-    throw new Error("Predict allows up to 30 days of trading after funding closes. Set the resolution deadline at or before " +
+    throw new Error("Predict allows up to 30 days of trading after funding closes. Set Trading close at or before " +
       latest.slice(0, 10) + " " + latest.slice(11, 16) + " UTC.");
   }
   return seconds;

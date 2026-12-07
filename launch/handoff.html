@@ -903,6 +903,7 @@ function vProposal(p){syncStatus(p);const t=tot(p),tg=target(p),y=yesAmt(p),R=re
  <h1 class="ptitle ${launched?'inked':''} ${p.justLaunched?'ink-in':''}">${esc(p.q)}</h1>
  <div class="sharebox"><span class="u">${url}</span><button class="btn ghost sm" data-copy="https://${url}">Copy link</button></div></div>
  <div class="pr-b"><div class="blk"><h3>Resolution <small>Deadline ${esc(deadlineLabel(p.dl))}</small></h3><div class="rules"><div class="rule y"><b>Resolves YES if</b>${esc(p.yes)}</div><div class="rule n"><b>Resolves NO if</b>${esc(p.no)}</div></div>
+ ${p.tradingClose?`<p class="note">Planned trading close ${esc(deadlineLabel(p.tradingClose))}</p>`:''}
  ${p.notes?`<h4>Additional rules or disclaimer</h4><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(p.notes)}</p>`:''}
  <dl class="kv rmeta"><div><dt>Source</dt><dd><a href="${esc(p.src)}">${esc(p.src.replace(/^https?:\/\//,''))}</a></dd></div><div><dt>Named resolver</dt><dd>${esc(p.resolver)}</dd></div><div><dt>Rules locked</dt><dd>${p.vault?'Yes, when the vault was created':'When the vault is created'}</dd></div></dl></div>
  <div class="blk"><h3>Depth target <small>Set by the creator</small></h3><div class="depthbox"><p class="dl">A <b>${p.order} USDC</b> buy should move the price by at most <b>${p.move} pts</b>. At a ${pct(p.p0)} opening that needs <b>${usdc(tg)}</b>.${!p.live&&t>0&&!launched?` At today's split (${pct(R.P0)} YES) it needs <b>${usdc(R.need)}</b>.`:''}</p>
@@ -933,7 +934,7 @@ function vProposal(p){syncStatus(p);const t=tot(p),tg=target(p),y=yesAmt(p),R=re
 
 /* ================= LAUNCH: new proposal ================= */
 function fundingWindowLabel(minutes){return minutes<60?minutes+' minutes':minutes>1440?minutes/1440+' days':minutes===60?'1 hour':minutes/60+' hours'}
-const blankDraft=()=>({q:'',yes:'',no:'',src:'',dl:'',resolver:'',notes:'',topic:'Crypto',order:S.calc.order,move:S.calc.move,p0:S.calc.p0,win:1});
+const blankDraft=()=>({q:'',yes:'',no:'',src:'',dl:'',tradingClose:'',resolver:'',notes:'',topic:'Crypto',order:S.calc.order,move:S.calc.move,p0:S.calc.p0,win:1});
 function deadlineLabel(value){if(!value)return'';if(/^\d{4}-\d{2}-\d{2}$/.test(value))return dstr(ymd(value));return value.slice(0,10)+' at '+value.slice(11,16)+' UTC'}
 const questionBytes=value=>new TextEncoder().encode(value.trim()).length;
 function shorterQuestion(value){
@@ -965,12 +966,14 @@ function vNew(){if(!S.draft)S.draft=blankDraft();const d=S.draft,st=S.wstep;cons
  if(st===2)body=`${calcHTML('newCalc',d,false)}
   <div class="formcard" style="margin-top:14px"><div class="flabel">Funding window</div><div class="row" style="display:flex;flex-wrap:wrap;gap:8px">${[5,15,30,60,180,360,720,1440,4320,10080].map(minutes=>`<button class="btn ${Math.round(d.win*1440)===minutes?'dark':'line'}" data-win="${minutes/1440}">${fundingWindowLabel(minutes)}</button>`).join('')}</div>
   <p class="note">Funding starts when you create the vault. This window is fixed on-chain and is separate from the resolution deadline.</p>
-  <p class="note">Predict requires 5 minutes to 30 days of trading between the end of funding and the resolution deadline.</p>
+  <div class="field"><label for="dclose">Trading close (UTC, optional)</label><input id="dclose" data-d="tradingClose" type="datetime-local" value="${esc(d.tradingClose??'')}"></div>
+  <p class="note">Trading closes at the resolution deadline by default. Set an earlier date here if the event ends later. Predict requires 5 minutes to 30 days of trading after funding closes.</p>
   <p class="note">After the window closes, Pencils checks Predict's minimum (${PREDICT_MIN} USDC on devnet) and recalculates this target with the real size and split of commitments.</p>
   <div class="wnav"><button class="btn line" data-wstep="1">Back</button><button class="btn dark" data-wstep="3">Next: review</button></div></div>`;
  if(st===3){const tg=Math.floor(depthTarget(d.order,d.move,d.p0/100).V);body=`<div class="formcard review"><dl>
   <div><dt>Question</dt><dd style="font-family:var(--serif);font-size:21px;line-height:1.2">${esc(d.q)}</dd></div><div><dt>Resolves YES if</dt><dd>${esc(d.yes)}</dd></div><div><dt>Resolves NO if</dt><dd>${esc(d.no)}</dd></div>
   <div><dt>Source</dt><dd>${esc(d.src)}</dd></div><div><dt>Deadline</dt><dd>${esc(deadlineLabel(d.dl))}</dd></div><div><dt>Resolver</dt><dd>${esc(d.resolver)}</dd></div>
+  <div><dt>Trading close</dt><dd>${esc(deadlineLabel(d.tradingClose || d.dl))}</dd></div>
   ${d.notes?.trim()?`<div><dt>Additional rules or disclaimer</dt><dd style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(d.notes.trim())}</dd></div>`:''}
   <div><dt>Depth target</dt><dd>${d.order} USDC buy moves at most ${d.move} pts from ${d.p0}%</dd></div><div><dt>Funding target</dt><dd><b>${usdc(tg)}</b></dd></div><div><dt>Funding window</dt><dd>${fundingWindowLabel(Math.round(d.win*1440))} after the vault is created</dd></div></dl>
   <p class="note">Save the proposal privately in this browser. Creating its Predict vault locks the rules and publishes the proposal for funding.</p>

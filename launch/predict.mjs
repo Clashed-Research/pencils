@@ -57,7 +57,7 @@ export async function prepareVault(proposal, wallet) {
   const fundingSeconds = minutes * 60;
   let marketDurationSecs;
   try {
-    marketDurationSecs = vaultTradingSeconds(proposal.rules, minutes);
+    marketDurationSecs = vaultTradingSeconds(proposal.rules, minutes, Date.now(), proposal.depth.tradingClose);
   } catch (error) {
     throw Object.assign(error, { status: 400 });
   }

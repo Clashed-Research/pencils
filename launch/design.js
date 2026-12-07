@@ -244,7 +244,7 @@
         buttons.forEach((control) => { control.disabled = true; });
         try { await perform(); } catch (error) {
           status.textContent = /InvalidMarketDuration|0x1793/.test(error.message)
-            ? "Predict requires 5 minutes to 30 days of trading after funding closes. Edit the draft and try again."
+            ? "Predict requires 5 minutes to 30 days of trading after funding closes. Edit Trading close in the draft and try again."
             : error.message;
         }
         finally { buttons.forEach((control) => { control.disabled = false; }); }
@@ -632,6 +632,7 @@
       topic: TOPICS.includes(depth.topic) ? depth.topic : "Communities", order: depth.orderUsdc, move: depth.maxMovePoints,
       p0: depth.openingYesPercent / 100, status: "proposed", commits: [], targetUsdc: depth.targetUsdc,
       fundingMinutes: depth.fundingMinutes ?? (depth.fundingHours ?? 24) * 60,
+      tradingClose: depth.tradingClose ?? "",
       ends: 0, created: Date.parse(row.created_at), vault: row.vault,
       yes: ruleFields?.[1] ?? row.rules, no: ruleFields?.[2] ?? "See the published resolution rules.", src: row.source,
       resolver: ruleFields?.[4] ?? "See the published resolution rules.", dl: ruleFields?.[3] ?? "",
@@ -808,6 +809,7 @@
           (notes ? "\nAdditional rules or disclaimer: " + notes : ""),
         source: draft.src, orderUsdc: draft.order, maxMovePoints: draft.move, openingYesPercent: draft.p0,
         fundingMinutes: Math.round((draft.win ?? 1) * 1440), topic: draft.topic,
+        tradingClose: draft.tradingClose ? draft.tradingClose + ":00Z" : null,
       }),
     });
     if (row.creatorToken) localStorage.setItem("launch-owner:" + row.id, row.creatorToken);
@@ -828,6 +830,7 @@
     S.draft = {
       q: proposal.q, yes: proposal.yes, no: proposal.no, src: proposal.src, resolver: proposal.resolver,
       dl: proposal.dl.length === 10 ? proposal.dl + "T23:59" : proposal.dl.slice(0, 16),
+      tradingClose: proposal.tradingClose.slice(0, 16),
       notes: proposal.notes, topic: proposal.topic, order: proposal.order, move: proposal.move,
       p0: Math.round(proposal.p0 * 100), win: proposal.fundingMinutes / 1440,
     };

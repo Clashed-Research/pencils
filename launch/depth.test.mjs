@@ -97,3 +97,13 @@ test("the Predict market duration excludes funding and respects both on-chain bo
   assert.equal(vaultTradingSeconds(rules(30 * 60 + 30 * 86_400), 30, now), 30 * 86_400);
   assert.throws(() => vaultTradingSeconds(rules(30 * 60 + 30 * 86_400 + 1), 30, now), /up to 30 days/);
 });
+
+test("an earlier trading close accommodates a later published resolution deadline", () => {
+  const now = Date.UTC(2026, 11, 7, 12);
+  const rules = "Deadline: 2027-03-01T12:00:00Z";
+  assert.throws(() => vaultTradingSeconds(rules, 15, now), /up to 30 days/);
+  assert.equal(vaultTradingSeconds(rules, 15, now, "2026-12-17T12:00:00Z"), 10 * 86_400 - 15 * 60);
+  assert.equal(resolutionDeadline(rules), Date.UTC(2027, 2, 1, 12));
+  assert.throws(() => vaultTradingSeconds(rules, 15, now, "2027-03-02T12:00:00Z"), /by the published resolution deadline/);
+  assert.throws(() => vaultTradingSeconds(rules, 15, now, "2026-12-17"), /UTC date and time for trading close/);
+});
