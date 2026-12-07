@@ -51,7 +51,7 @@ import {
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const web = path.join(root, "web");
-const dataFile = process.env.PENCILS_DATA || path.join(root, "data", "pencils.sqlite");
+const dataFile = process.env.PENCILS_DATA || path.join(root, "..", "..", "data", "pencils.sqlite");
 const port = Number(process.env.PORT || 8787);
 const host = process.env.HOST || "0.0.0.0";
 

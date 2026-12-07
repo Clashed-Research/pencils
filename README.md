@@ -36,4 +36,4 @@ Open [Pencils locally](http://127.0.0.1:8788). The default start command loads t
 
 ## NEAR Testnet archive
 
-The earlier NEAR Testnet project is being sunset. Its code and [archival documentation](legacy/near/README.md) remain in this repository for reference.
+The earlier NEAR Testnet project is being sunset. Its source and [archival documentation](legacy/near/README.md) live under `legacy/near/`.

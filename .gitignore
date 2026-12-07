@@ -3,10 +3,10 @@ data/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
-contract/target/
+legacy/near/contract/target/
 .env
 .env.txt
-agent/.seen.json
-agent/.seen-public.json
+legacy/near/agent/.seen.json
+legacy/near/agent/.seen-public.json
 *.log
 .DS_Store

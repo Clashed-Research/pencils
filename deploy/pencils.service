@@ -11,7 +11,7 @@ Environment=NODE_ENV=production
 Environment=SWARM_MS=8000
 Environment=PENCILS_CONTRACT=pencilsbuzz.testnet
 EnvironmentFile=-/etc/pencils.env
-ExecStart=/usr/local/bin/node --disable-warning=ExperimentalWarning server/index.mjs
+ExecStart=/usr/local/bin/node --disable-warning=ExperimentalWarning legacy/near/server/index.mjs
 Restart=always
 RestartSec=2
 User=pencils

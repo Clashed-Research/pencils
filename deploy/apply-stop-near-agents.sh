@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 stage=$1
-live=/opt/pencils/server/index.mjs
+live=/opt/pencils/legacy/near/server/index.mjs
+if ! sudo test -f "$live"; then live=/opt/pencils/server/index.mjs; fi
 backup=$(mktemp -d /tmp/pencils-near-agent-backup.XXXXXXXX)
 sudo cp -p "$live" "$backup/index.mjs"
 /usr/local/bin/node "$stage/stop-near-agents.mjs" "$live" > "$stage/index.mjs"

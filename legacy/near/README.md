@@ -1,6 +1,6 @@
 # NEAR Testnet archive
 
-This material records the earlier NEAR Testnet project. Pencils now develops and documents its Solana product in the [main README](../../README.md). The legacy NEAR service is being sunset.
+This directory contains the earlier NEAR Testnet project. Pencils now develops and documents its Solana product in the [main README](../../README.md). The legacy NEAR service is being sunset. Run the npm commands from the repository root.
 
 ## Original NEAR project
 

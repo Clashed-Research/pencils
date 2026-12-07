@@ -3,7 +3,8 @@ set -euo pipefail
 stage=$1
 live=/opt/pencils-launch/launch
 config=/etc/caddy/Caddyfile
-legacy=/opt/pencils/web/index.html
+legacy=/opt/pencils/legacy/near/web/index.html
+if ! sudo test -f "$legacy"; then legacy=/opt/pencils/web/index.html; fi
 backup=$(mktemp -d /tmp/pencils-home-backup.XXXXXXXX)
 sudo cp "$config" "$backup/Caddyfile"
 sudo cp "$live/design.js" "$backup/design.js"
