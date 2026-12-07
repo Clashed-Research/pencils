@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { estimateLaunchDepth } from "./depth.mjs";
-import { checkVault, listLaunchedMarkets, prepareFundingAction, prepareTrade, prepareVault, verifyProposalVault } from "./predict.mjs";
+import { checkVault, listLaunchedMarkets, prepareFundingAction, prepareTrade, prepareVault, readPortfolio, verifyProposalVault } from "./predict.mjs";
 
 const db = new DatabaseSync(process.env.LAUNCH_DB || "launch.sqlite");
 db.exec(`CREATE TABLE IF NOT EXISTS proposals (
@@ -92,6 +92,15 @@ async function readProposal(req) {
 
 createServer(async (req, res) => {
   const { pathname: path, searchParams } = new URL(req.url, "http://localhost");
+  if (req.method === "GET" && path === "/api/v1/portfolio") {
+    const address = searchParams.get("wallet");
+    if (!address || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) return json(res, 400, { error: "Enter a valid Solana address" });
+    try {
+      return json(res, 200, await readPortfolio(address, linkedProposals.all(), await readMarketFeed()));
+    } catch (error) {
+      return json(res, error.status || 503, { error: error.status ? error.message : "Solana portfolio is temporarily unavailable" });
+    }
+  }
   if (req.method === "GET" && path === "/api/v1/markets") {
     try {
       return json(res, 200, await readMarketFeed());

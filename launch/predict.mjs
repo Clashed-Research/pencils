@@ -5,7 +5,7 @@ import { assessVaultDepth } from "./depth.mjs";
 const require = createRequire(import.meta.url);
 const { PmAmmClient, PROTOCOL_DAO } = require("@pm-amm/sdk");
 const { ComputeBudgetProgram, Connection, PublicKey, Transaction, VersionedTransaction } = require("@solana/web3.js");
-const { AccountLayout, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } = require("@solana/spl-token");
+const { AccountLayout, TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } = require("@solana/spl-token");
 const program = new PublicKey("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y");
 const connection = new Connection("https://api.devnet.solana.com", {
   commitment: "confirmed", disableRetryOnRateLimit: true,
@@ -198,6 +198,43 @@ export async function listLaunchedMarkets(proposals) {
       path: "/solana/market/" + proposal.id,
     }];
   });
+}
+
+export async function readPortfolio(address, proposals, markets) {
+  const owner = parseAddress(address);
+  const { client, mint } = predictClient();
+  async function readAccounts(account, keys) {
+    const rows = [];
+    for (let i = 0; i < keys.length; i += 100) rows.push(...await account.fetchMultiple(keys.slice(i, i + 100)));
+    return rows;
+  }
+  const marketAddresses = markets.map(({ address }) => parseAddress(address));
+  const [tokenAccounts, commits, lpPositions] = await Promise.all([
+    connection.getTokenAccountsByOwner(owner, { programId: TOKEN_PROGRAM_ID }),
+    readAccounts(client.accounts.commitPosition, proposals.map(({ vault }) => client.commitPosition(parseAddress(vault), owner))),
+    readAccounts(client.accounts.lpPosition, marketAddresses.map((market) => client.lpPosition(market, owner))),
+  ]);
+  const balances = new Map();
+  for (const { account } of tokenAccounts.value) {
+    const { mint: token, amount } = AccountLayout.decode(account.data);
+    const key = token.toBase58();
+    balances.set(key, (balances.get(key) ?? 0n) + amount);
+  }
+  const amount = (mintAddress) => (balances.get(mintAddress.toBase58()) ?? 0n).toString();
+  const positions = markets.flatMap((market, index) => [
+    { side: "yes", amount: amount(client.yesMint(marketAddresses[index])) },
+    { side: "no", amount: amount(client.noMint(marketAddresses[index])) },
+  ].filter(({ amount }) => amount !== "0").map((position) => ({ ...market, ...position })));
+  const launchedIds = new Set(markets.map(({ proposalId }) => proposalId));
+  const commitments = commits.flatMap((commit, index) => {
+    if (!commit) return [];
+    const { id, question } = proposals[index];
+    const total = BigInt(commit.yesAmount.toString()) + BigInt(commit.noAmount.toString());
+    if (!total) return [];
+    return [{ id, question, total: total.toString(), claimed: commit.claimed, launched: launchedIds.has(id) }];
+  });
+  const liquidity = markets.filter((_, index) => lpPositions[index] && !lpPositions[index].shares.isZero());
+  return { balance: amount(mint), positions, commitments, liquidity };
 }
 
 export async function prepareFundingAction(proposal, { wallet, action, side, amount }) {

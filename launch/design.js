@@ -23,6 +23,9 @@
 
   const creatorToken = (id) => localStorage.getItem("launch-owner:" + id);
   let connectedWallet = null;
+  let portfolio = null;
+  let portfolioError = "";
+  let portfolioRequest;
   let connectingWallet = null;
   let walletEventsOff;
   let refreshWalletPicker;
@@ -40,6 +43,7 @@
   });
   window.addEventListener("wallet-standard:register-wallet", (event) => {
     if (typeof event.detail === "function") event.detail(walletStandard);
+    queueMicrotask(restoreWalletSession);
   });
   window.dispatchEvent(new CustomEvent("wallet-standard:app-ready", { detail: walletStandard }));
   const proposalPath = location.pathname.match(/\/proposals\/([a-f0-9-]+)$/);
@@ -115,24 +119,53 @@
         item.chains.includes(devnet) && item.features.includes("solana:signTransaction")) : null;
       const address = feature ? account?.address : (result?.publicKey ?? provider.publicKey)?.toBase58();
       if (!address) throw new Error("Enable Solana Devnet in your wallet and connect again");
-      walletEventsOff?.();
-      connectedWallet = { wallet, provider, account, address };
-      const clear = () => { connectedWallet = null; updateWalletLabel(); };
-      if (wallet) walletEventsOff = wallet.features["standard:events"]?.on("change", ({ accounts }) => {
-        if (accounts && !accounts.some((item) => item.address === address && item.chains.includes(devnet))) clear();
-      });
-      else {
-        provider.on?.("disconnect", clear);
-        provider.on?.("accountChanged", clear);
-        walletEventsOff = () => {
-          provider.removeListener?.("disconnect", clear);
-          provider.removeListener?.("accountChanged", clear);
-        };
-      }
-      updateWalletLabel();
+      setWalletSession({ wallet, provider, account, address });
       return connectedWallet;
     })().finally(() => { connectingWallet = null; });
     return connectingWallet;
+  }
+
+  function setWalletSession(session) {
+    walletEventsOff?.();
+    const { wallet, provider, address } = session;
+    connectedWallet = session;
+    portfolio = null;
+    portfolioError = "";
+    sessionStorage.setItem("pencils-wallet", address);
+    const clear = () => {
+      connectedWallet = null;
+      portfolio = null;
+      portfolioError = "";
+      sessionStorage.removeItem("pencils-wallet");
+      updateWalletLabel();
+      if (CUR === "portfolio") rerender();
+    };
+    if (wallet) walletEventsOff = wallet.features["standard:events"]?.on("change", ({ accounts }) => {
+      if (accounts && !accounts.some((item) => item.address === address && item.chains.includes(devnet))) clear();
+    });
+    else {
+      provider.on?.("disconnect", clear);
+      provider.on?.("accountChanged", clear);
+      walletEventsOff = () => {
+        provider.removeListener?.("disconnect", clear);
+        provider.removeListener?.("accountChanged", clear);
+      };
+    }
+    updateWalletLabel();
+    if (location.hash === "#portfolio") loadPortfolio();
+  }
+
+  function restoreWalletSession() {
+    const address = sessionStorage.getItem("pencils-wallet");
+    if (!address || connectedWallet) return;
+    for (const { wallet, provider } of walletOptions()) {
+      const account = wallet?.accounts.find((item) => item.address === address &&
+        item.chains.includes(devnet) && item.features.includes("solana:signTransaction"));
+      if (account || provider?.publicKey?.toBase58() === address) {
+        setWalletSession({ wallet, provider, account, address });
+        return;
+      }
+    }
   }
   async function createLiveVault(id) {
     const token = creatorToken(id);
@@ -344,6 +377,52 @@
     }
   };
   const renderHandoff = render;
+  const disconnectedPortfolio = vPortfolio;
+  vPortfolio = () => {
+    if (!connectedWallet) return disconnectedPortfolio();
+    const heading = `<div class="wrap"><div class="ph"><h1>Portfolio</h1><p>Solana Devnet · ${esc(shortA(connectedWallet.address))}</p></div>`;
+    if (!portfolio) {
+      return heading + `<div class="empty"><p role="status">${esc(portfolioError || "Reading your balances and positions from Solana…")}</p>${portfolioError ? '<button class="btn dark" data-refresh-portfolio>Retry</button>' : ""}</div></div>`;
+    }
+    const positionRows = (positions) => positions.map((position) => {
+      const side = position.side.toUpperCase();
+      const outcome = position.winningSide === 1 ? "YES" : "NO";
+      const result = position.resolved ? ` · Resolved ${outcome}${outcome === side ? " · Winning shares" : ""}`
+        : Date.now() >= position.endsAt * 1000 ? " · Awaiting resolution" : "";
+      return `<div class="prow"><div><a class="ti" href="${esc(position.path)}">${esc(position.question)}</a><div class="mt"><span class="side ${position.side}">${side}</span> ${tradeAmount(position.amount)} shares${result}</div></div></div>`;
+    }).join("");
+    const block = (title, rows, empty) => `<section class="blk"><h3>${title}</h3>${rows || `<div class="empty"><p>${empty}</p></div>`}</section>`;
+    const commitments = portfolio.commitments.map((commit) => `<div class="prow"><div><a class="ti" href="${prefix}/proposals/${encodeURIComponent(commit.id)}">${esc(commit.question)}</a><div class="mt">${tradeAmount(commit.total)} mUSDC committed · ${commit.claimed ? "Claimed" : commit.launched ? "Market launched" : "View vault status on Launch"}</div></div></div>`).join("");
+    const liquidity = portfolio.liquidity.map((market) => `<div class="prow"><div><a class="ti" href="${esc(market.path)}">${esc(market.question)}</a><div class="mt">LP shares held</div></div></div>`).join("");
+    return heading + `<div class="psum"><div>Wallet balance<b>${tradeAmount(portfolio.balance)} mUSDC</b></div></div><button class="btn line sm" data-refresh-portfolio>Refresh portfolio</button>` +
+      (portfolioError ? `<p role="status">${esc(portfolioError)}</p>` : "") +
+      block("Positions", positionRows(portfolio.positions.filter((position) => !position.resolved)), "No open or pending positions in Pencils markets.") +
+      block("Resolved", positionRows(portfolio.positions.filter((position) => position.resolved)), "No resolved positions.") +
+      block("Launch commitments", commitments, "No liquidity commitments in Pencils vaults.") +
+      block("LP positions", liquidity, "No LP shares held in Pencils markets.") + "</div>";
+  };
+
+  async function loadPortfolio() {
+    const session = connectedWallet;
+    if (!session || portfolioRequest?.session === session) return;
+    const request = { session };
+    portfolioRequest = request;
+    portfolioError = "";
+    if (CUR === "portfolio") rerender();
+    try {
+      const result = await read(prefix + "/api/v1/portfolio?wallet=" + encodeURIComponent(session.address));
+      if (connectedWallet === session) portfolio = result;
+    } catch (error) {
+      if (connectedWallet === session) portfolioError = error.message;
+    } finally {
+      if (portfolioRequest === request) portfolioRequest = null;
+      if (CUR === "portfolio" && connectedWallet === session) rerender();
+    }
+  }
+
+  document.addEventListener("click", (event) => {
+    if (event.target.closest("[data-refresh-portfolio]")) loadPortfolio();
+  });
   render = function renderLiveDesign() {
     renderHandoff();
     updateWalletLabel();
@@ -523,6 +602,10 @@
     const hash = location.hash.slice(1);
     if (hash.startsWith("p-") && !P(hash.slice(2))) refresh().catch((error) => toast(error.message));
     if (hash === "markets" || hash === "funding") refreshMarkets();
+    if (hash === "portfolio") {
+      if (connectedWallet) loadPortfolio();
+      else restoreWalletSession();
+    }
   });
   setInterval(() => {
     if (!document.hidden && (CUR === "markets" || CUR === "funding")) refreshMarkets();
@@ -531,6 +614,8 @@
   else if (marketPath && !location.hash) history.replaceState(null, "", "#m-" + marketPath[1]);
   else if (!location.hash && isLaunchEntry) history.replaceState(null, "", "#launch");
   route();
+  restoreWalletSession();
+  window.addEventListener("load", restoreWalletSession, { once: true });
   if (marketPath) loadDirectMarket(marketPath[1]);
   refresh().catch((error) => toast(error.message));
   if (location.hash === "#markets" || location.hash === "#funding") refreshMarkets();
