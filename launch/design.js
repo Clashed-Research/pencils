@@ -6,21 +6,12 @@
   const actionsOnProposal = new Set(["vault", "commit", "launch", "claimlp", "refund", "fail"]);
   const unavailable = new Set(["dotrade", "claim", "faucet", "ascreator", "simbackers", "closewin"]);
   const css = document.createElement("style");
-  css.textContent = "details.demo{display:none!important} .chain-switch{position:fixed;right:12px;bottom:12px;z-index:80;display:flex;gap:.6rem;align-items:center;border:1px solid #d5d5de;border-radius:999px;padding:.45rem .75rem;background:#fff;color:#17171c;font:600 13px Geist,system-ui,sans-serif;box-shadow:0 3px 12px #17171c22}.chain-switch a{color:#2b3cff;text-decoration:underline}";
+  css.textContent = "details.demo{display:none!important}";
   document.head.append(css);
   css.textContent += ".live-actions{display:grid;gap:.6rem}.live-actions select{width:100%;padding:.65rem;border:1px solid var(--line);border-radius:10px;background:white}";
-  const switcher = document.createElement("nav");
-  switcher.className = "chain-switch";
-  switcher.setAttribute("aria-label", "Network");
-  switcher.innerHTML = '<span aria-current="true">Solana Devnet</span><a href="/near">NEAR Testnet</a>';
-  document.body.append(switcher);
   const footer = document.querySelector(".lfoot");
   if (footer) {
     footer.textContent = "Pencils runs on Solana devnet. Transactions use test funds.";
-    const legacy = document.createElement("a");
-    legacy.href = "/near";
-    legacy.textContent = "Open legacy NEAR markets and balances";
-    footer.append(" · ", legacy);
   }
 
   async function read(url, options) {
