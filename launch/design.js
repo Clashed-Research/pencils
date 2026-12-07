@@ -30,6 +30,55 @@
   }
 
   const creatorToken = (id) => localStorage.getItem("launch-owner:" + id);
+  let connectedWallet = null;
+  let connectingWallet = null;
+  function updateWalletLabel() {
+    document.querySelectorAll("button.wallet[data-act='wallet']").forEach((button) => {
+      button.textContent = connectedWallet ? shortA(connectedWallet.address) : "Connect wallet";
+      button.classList.toggle("off", !connectedWallet);
+    });
+    const publishButton = document.querySelector("[data-act='publish']");
+    if (publishButton) publishButton.textContent = "Publish proposal";
+  }
+  async function connectLiveWallet() {
+    if (connectedWallet) return connectedWallet;
+    const provider = window.phantom?.solana ?? window.solflare ?? window.solana;
+    if (!provider?.connect || !provider?.signTransaction) {
+      throw new Error("No Solana wallet detected. Open Pencils in Phantom’s browser or install its extension.");
+    }
+    connectingWallet ??= (async () => {
+      const result = await provider.connect();
+      const address = (result?.publicKey ?? provider.publicKey)?.toBase58();
+      if (!address) throw new Error("The wallet did not return a Solana address");
+      connectedWallet = { provider, address };
+      updateWalletLabel();
+      return connectedWallet;
+    })().finally(() => { connectingWallet = null; });
+    return connectingWallet;
+  }
+  async function createLiveVault(id) {
+    const token = creatorToken(id);
+    if (!token) throw new Error("Open the proposal in the browser that originally published it");
+    const { provider, address } = await connectLiveWallet();
+    const options = {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: JSON.stringify({ wallet: address }),
+    };
+    const endpoint = api + "/" + encodeURIComponent(id) + "/vault/";
+    const prepared = await read(endpoint + "prepare", options);
+    if (prepared.transaction) {
+      const { Connection, Transaction } = await import("https://esm.sh/@solana/web3.js@1.98.4");
+      const connection = new Connection("https://api.devnet.solana.com", "confirmed");
+      const bytes = Uint8Array.from(atob(prepared.transaction), (character) => character.charCodeAt(0));
+      const signed = await provider.signTransaction(Transaction.from(bytes));
+      const signature = await connection.sendRawTransaction(signed.serialize());
+      const confirmation = await connection.confirmTransaction(signature, "confirmed");
+      if (confirmation.value.err) throw new Error("Solana devnet rejected the vault transaction");
+    }
+    await read(endpoint + "link", options);
+    location.assign(prefix + "/proposals/" + encodeURIComponent(id));
+  }
   CR.community = { name: "Pencils creator", handle: "Creator", kind: "Creator", color: "#2b3cff" };
   S.wallet = null;
   S.bal = 0;
@@ -76,6 +125,7 @@
   const renderHandoff = render;
   render = function renderLiveDesign() {
     renderHandoff();
+    updateWalletLabel();
     if (!CUR.startsWith("p-")) return;
     const proposal = P(CUR.slice(2));
     const wrapper = document.querySelector("#app .wrap") || document.querySelector(".wrap");
@@ -154,7 +204,7 @@
     const button = event.target.closest("[data-act],[data-connect],[data-trade]");
     if (!button) return;
     const { act, connect, trade, id } = button.dataset;
-    if (!connect && !trade && act !== "publish" && !unavailable.has(act) && !actionsOnProposal.has(act)) return;
+    if (!connect && !trade && act !== "wallet" && act !== "publish" && !unavailable.has(act) && !actionsOnProposal.has(act)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     try {
@@ -162,10 +212,15 @@
         if (publishing) return;
         publishing = true;
         try { await publishLive(); } finally { publishing = false; }
+      } else if (act === "vault" && id && !P(id)?.vault) {
+        button.disabled = true;
+        try { await createLiveVault(id); } finally { button.disabled = false; }
       } else if (actionsOnProposal.has(act) && id) {
         location.assign(prefix + "/proposals/" + encodeURIComponent(id));
-      } else if (connect) {
-        toast("Connect Phantom on a proposal’s devnet wallet page.");
+      } else if (connect || act === "wallet") {
+        const { address } = await connectLiveWallet();
+        closeSheet();
+        toast("Wallet connected: " + shortA(address) + " · Solana Devnet");
       } else {
         toast("This action is not available in the design preview.");
       }
