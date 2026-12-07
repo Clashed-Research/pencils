@@ -269,6 +269,14 @@
       return;
     }
     const endpoint = api + "/" + encodeURIComponent(proposal.id);
+    const depthPlot = wrapper.querySelector("[data-depth-plot]");
+    const chart = wrapper.querySelector("#pdchart");
+    const depthNote = wrapper.querySelector("[data-confirmed-depth]");
+    let depthCurve;
+    function drawDepth() {
+      if (depthCurve && chart) depthChart(chart, { order: proposal.order, move: proposal.move, curve: depthCurve });
+    }
+    if (chart) fig(chart, drawDepth);
     async function submitFunding(actionName, fields = {}) {
       const session = await connectLiveWallet();
       const signature = await signFundingAction(session, proposal.id, actionName, fields);
@@ -285,6 +293,20 @@
       if (onlyWhenChanged && displayedState === key) return;
       displayedState = key;
       applyProposalState(proposal, state);
+      depthCurve = state.depthCurve;
+      if (depthPlot) {
+        depthPlot.hidden = !depthCurve;
+        if (depthCurve) depthPlot.querySelector(".legend span:last-child").textContent = "At the current commitments";
+      }
+      if (depthNote) {
+        depthNote.textContent = "";
+        if (depthCurve) {
+          const split = state.openingYesPercent.toLocaleString(undefined, { maximumFractionDigits: 2 });
+          const points = Math.max(depthCurve.atOrder.yes, depthCurve.atOrder.no).toFixed(2);
+          depthNote.textContent = `At the ${split}% YES split, the depth target is ${state.estimate.targetUsdc} mUSDC. With the current commitments, a ${proposal.order} mUSDC buy moves the more sensitive side by about ${points} points.`;
+        }
+      }
+      drawDepth();
       const rail = wrapper.querySelector(".rail");
       if (rail) rail.outerHTML = railHTML(proposal);
       wrapper.querySelector(".ptitle")?.classList.toggle("inked", state.status === "launched");
@@ -297,6 +319,9 @@
       status.textContent = committed + " mUSDC committed. " + (state.estimate
         ? "Depth target at the current split: " + state.estimate.targetUsdc + " mUSDC."
         : targetText);
+      if (state.status === "shortfall" && state.thresholdMet && !state.depthMet) {
+        status.append(" Vault minimum met. Depth target missed.");
+      }
       actions.replaceChildren();
       if (state.status === "funding") {
         status.append(" Funding closes " + new Date(state.commitEndTs * 1000).toLocaleString(undefined, {

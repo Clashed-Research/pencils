@@ -695,11 +695,11 @@ function priceChart(el,m){const W=el.clientWidth,Hh=el.clientHeight;if(!W)return
  <line class="cx" x1="0" x2="0" y1="0" y2="${Hh}" stroke="#000" opacity="0"/><circle cx="${lx}" cy="${ly}" r="4.5" fill="#2b3cff" stroke="#fff" stroke-width="2"/></svg><div class="tip"></div>`;
  el.onpointermove=e=>{const r=el.getBoundingClientRect();const i=clamp(Math.round((e.clientX-r.left)/rw*(d.length-1)),0,d.length-1);const cx=x(i);const l=el.querySelector('.cx');l.setAttribute('x1',cx);l.setAttribute('x2',cx);l.setAttribute('opacity','.2');const t=el.querySelector('.tip');t.textContent=Math.round(d[i]*100)+'% YES';t.style.left=cx+'px';t.classList.add('on')};
  el.onpointerleave=()=>{el.querySelector('.tip').classList.remove('on');el.querySelector('.cx').setAttribute('opacity','0')}}
-function depthChart(el,o){const W=el.clientWidth,Hh=el.clientHeight;if(!W)return;const small=W<420;const {P,L,order,move}=o;const xmax=Math.max(order*3,10);const N=36;
- const ys=[],ns=[];for(let i=0;i<=N;i++){const c=xmax*i/N;ys.push(c?(buyYes(P,L,c).p-P)*100:0);ns.push(c?(P-buyNo(P,L,c).p)*100:0)}
+function depthChart(el,o){const W=el.clientWidth,Hh=el.clientHeight;if(!W)return;const small=W<420;const {P,L,order,move,curve}=o;const xmax=Math.max(order*3,10);const N=curve?curve.points.length-1:36;
+ const ys=[],ns=[];for(let i=0;i<=N;i++){const c=xmax*i/N;ys.push(curve?curve.points[i].yes:c?(buyYes(P,L,c).p-P)*100:0);ns.push(curve?curve.points[i].no:c?(P-buyNo(P,L,c).p)*100:0)}
  const ymax=Math.max(move*2.2,Math.min(Math.max(...ys,...ns)*1.05,move*4),1);const l=small?26:34,r=8,t=10,b=24,pw=W-l-r,ph=Hh-t-b;
  const X=c=>l+c/xmax*pw,Y=v=>t+ph-Math.min(v,ymax)/ymax*ph;const pth=a=>a.map((v,i)=>(i?'L':'M')+X(xmax*i/N).toFixed(1)+' '+Y(v).toFixed(1)).join('');
- const atY=(buyYes(P,L,order).p-P)*100,atN=(P-buyNo(P,L,order).p)*100;
+ const atY=curve?curve.atOrder.yes:(buyYes(P,L,order).p-P)*100,atN=curve?curve.atOrder.no:(P-buyNo(P,L,order).p)*100;
  const xt=small?[0,order,xmax]:[0,order,order*2,xmax];const yt=[0,move,Math.round(ymax)];
  el.innerHTML=`<svg viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Price move for buys of different sizes">
  <rect x="${l}" y="${Y(move)}" width="${pw}" height="${Y(0)-Y(move)}" fill="#0f9d63" opacity=".06"/>
@@ -905,8 +905,8 @@ function vProposal(p){syncStatus(p);const t=tot(p),tg=target(p),y=yesAmt(p),R=re
  <div class="pr-b"><div class="blk"><h3>Resolution <small>Deadline ${esc(deadlineLabel(p.dl))}</small></h3><div class="rules"><div class="rule y"><b>Resolves YES if</b>${esc(p.yes)}</div><div class="rule n"><b>Resolves NO if</b>${esc(p.no)}</div></div>
  ${p.notes?`<h4>Additional rules or disclaimer</h4><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(p.notes)}</p>`:''}
  <dl class="kv rmeta"><div><dt>Source</dt><dd><a href="${esc(p.src)}">${esc(p.src.replace(/^https?:\/\//,''))}</a></dd></div><div><dt>Named resolver</dt><dd>${esc(p.resolver)}</dd></div><div><dt>Rules locked</dt><dd>${p.vault?'Yes, when the vault was created':'When the vault is created'}</dd></div></dl></div>
- <div class="blk"><h3>Depth target <small>Set by the creator</small></h3><div class="depthbox"><p class="dl">A <b>${p.order} USDC</b> buy should move the price by at most <b>${p.move} pts</b>. At a ${pct(p.p0)} opening that needs <b>${usdc(tg)}</b>.${t>0&&!launched?` At today's split (${pct(R.P0)} YES) it needs <b>${usdc(R.need)}</b>.`:''}</p>
- <div class="fig dchart" id="pdchart"></div><div class="legend"><span><i style="background:#2b3cff"></i>Buy YES</span><span><i style="background:#ff2e88"></i>Buy NO</span><span><i style="background:#0f9d63"></i>Limit, ${p.move} pts</span><span>${t>0?'Drawn with the committed total and split':'Drawn at the target'}</span></div></div></div>
+ <div class="blk"><h3>Depth target <small>Set by the creator</small></h3><div class="depthbox"><p class="dl">A <b>${p.order} USDC</b> buy should move the price by at most <b>${p.move} pts</b>. At a ${pct(p.p0)} opening that needs <b>${usdc(tg)}</b>.${!p.live&&t>0&&!launched?` At today's split (${pct(R.P0)} YES) it needs <b>${usdc(R.need)}</b>.`:''}</p>
+ <p class="note" data-confirmed-depth></p><div data-depth-plot ${p.live?'hidden':''}><div class="fig dchart" id="pdchart"></div><div class="legend"><span><i style="background:#2b3cff"></i>Buy YES</span><span><i style="background:#ff2e88"></i>Buy NO</span><span><i style="background:#0f9d63"></i>Limit, ${p.move} pts</span><span>${t>0?'Drawn with the committed total and split':'Drawn at the target'}</span></div></div></div></div>
  <div class="blk"><h3>Backers <small>${p.commits.length} commitments</small></h3>${p.commits.length?`<table class="btable"><thead><tr><th>Backer</th><th>Seed side</th><th>When</th><th>Amount</th></tr></thead><tbody>${p.commits.slice().reverse().map(c=>`<tr class="${c.who==='you'&&S.wallet?'me':''}"><td>${c.who==='you'?(S.wallet?'You':'demo.sol'):esc(c.who)}</td><td><span class="side ${c.side}">${c.side.toUpperCase()}</span></td><td class="muted">${ago(c.t)}</td><td><b>${usdc(c.amt)}</b></td></tr>`).join('')}</tbody></table>`:`<div class="empty"><h3>No backers yet</h3><p>${p.status==='proposed'?'Backers can commit once the vault exists.':'Share the page to find the first backer.'}</p></div>`}</div>
  <div class="blk"><h3>What happens to backer USDC</h3><div class="flow">
  <div class="${flowCur===1?'cur':''}"><span class="n">1</span><span><b>Commit</b>USDC leaves your wallet when you sign and is held in this proposal's Predict vault.</span></div>
@@ -1038,7 +1038,7 @@ function post(h){
  if(h.startsWith('m-')){const m=M(h.slice(2));if(!m)return;fig($('#pchart'),()=>priceChart($('#pchart'),m));const dc=$('#mdchart');if(dc)fig(dc,()=>depthChart(dc,{P:m.p,L:m.L,order:20,move:m.move}));renderTrade($('#tp'),false)}
  if(h==='launch')wireCalc('heroCalc',S.calc);
  if(h==='launch-new'){if(S.wstep===2)wireCalc('newCalc',S.draft,draftPreview);draftPreview()}
- if(h.startsWith('p-')){const p=P(h.slice(2));if(!p)return;const el=$('#pdchart');const t=tot(p);const P0=openP(p);fig(el,()=>depthChart(el,{P:P0,L:t>0&&p.status!=='proposed'?Lfrom(Math.max(t,1),P0):depthTarget(p.order,p.move,p.p0).L,order:p.order,move:p.move}));if(p.justLaunched){delete p.justLaunched}}}
+ if(h.startsWith('p-')){const p=P(h.slice(2));if(!p||p.live)return;const el=$('#pdchart');const t=tot(p);const P0=openP(p);fig(el,()=>depthChart(el,{P:P0,L:t>0&&p.status!=='proposed'?Lfrom(Math.max(t,1),P0):depthTarget(p.order,p.move,p.p0).L,order:p.order,move:p.move}));if(p.justLaunched){delete p.justLaunched}}}
 
 /* ================= live painting ================= */
 function paint(m,dir){const pc=Math.round(m.p*100),d=delta(m);

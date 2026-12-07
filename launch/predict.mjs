@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
-import { assessVaultDepth, fundingWindowMinutes, resolutionDeadline, vaultTradingSeconds } from "./depth.mjs";
+import { assessVaultDepth, committedDepthCurve, fundingWindowMinutes, resolutionDeadline, vaultTradingSeconds } from "./depth.mjs";
 
 const require = createRequire(import.meta.url);
 const { PmAmmClient, PROTOCOL_DAO } = require("@pm-amm/sdk");
@@ -112,6 +112,7 @@ export async function checkVault(proposal, address) {
     ? Math.max(tradeEndsAt, deadline === null ? 0 : Math.ceil(deadline / 1000)) : null;
   return {
     network: "devnet", vault: vaultAddress.toBase58(), ...state,
+    depthCurve: committedDepthCurve(proposal, state),
     marketId: market?.marketId.toString() ?? null,
     tradeEndsAt,
     tradeStatus: market ? market.resolved ? "resolved" : chainTime >= tradeEndsAt ? "closed" : "open" : null,

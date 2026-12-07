@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assessVaultDepth, estimateLaunchDepth, fundingWindowMinutes, resolutionDeadline, vaultTradingSeconds } from "./depth.mjs";
+import { assessVaultDepth, committedDepthCurve, estimateLaunchDepth, fundingWindowMinutes, resolutionDeadline, vaultTradingSeconds } from "./depth.mjs";
 
 const proposal = { depth: { orderUsdc: 3, maxMovePoints: 5, openingYesPercent: 50 } };
 const raw = (amount) => BigInt(amount) * 1_000_000n;
@@ -44,6 +44,17 @@ test("a skewed funding split can meet the vault minimum while missing the depth 
   assert.equal(state.thresholdMet, true);
   assert.equal(state.depthMet, false);
   assert(state.estimate.targetUsdc > 18);
+});
+
+test("the proposal chart reports the same failing depth check at the committed split", () => {
+  const market = { depth: { orderUsdc: 10, maxMovePoints: 3, openingYesPercent: 50 } };
+  const state = assessVaultDepth(market, vault(160, 65, { minTotal: raw(101) }), 100);
+  assert.equal(state.estimate.targetUsdc, 278);
+  assert.equal(state.depthMet, false);
+  const chart = committedDepthCurve(market, state);
+  assert.equal(chart.points.length, 37);
+  assert(chart.atOrder.yes < 3);
+  assert(chart.atOrder.no > 3);
 });
 
 test("one-sided and unfunded vaults have no executable opening quote", () => {

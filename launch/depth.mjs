@@ -31,6 +31,19 @@ export function vaultTradingSeconds(rules, fundingMinutes, now = Date.now()) {
   return seconds;
 }
 
+function openingMoves(opening, collateral) {
+  const p = opening / 100;
+  const z = phiInv(p);
+  const y = z * p + phi(z);
+  const x = y - z;
+  const scale = collateral / Math.max(x, y);
+  return (order) => {
+    if (!order) return { yes: 0, no: 0 };
+    const move = (side) => 100 * Math.abs(estimateSwapOutput(x * scale, y * scale, scale, order * 0.98, side).priceAfter - p);
+    return { yes: move("yes"), no: move("no") };
+  };
+}
+
 export function estimateLaunchDepth({ orderUsdc, maxMovePoints, openingYesPercent }) {
   const order = Number(orderUsdc);
   const limit = Number(maxMovePoints);
@@ -44,19 +57,7 @@ export function estimateLaunchDepth({ orderUsdc, maxMovePoints, openingYesPercen
   if (!Number.isFinite(opening) || opening < 1 || opening > 99) {
     throw new Error("Use opening YES odds from 1% to 99%");
   }
-  const p = opening / 100;
-  const z = phiInv(p);
-  const y = z * p + phi(z);
-  const x = y - z;
-  const reserveScale = Math.max(x, y);
-  function priceMoves(collateral) {
-    const scale = collateral / reserveScale;
-    const moves = ["yes", "no"].map((side) => {
-      const { priceAfter } = estimateSwapOutput(x * scale, y * scale, scale, order * 0.98, side);
-      return 100 * Math.abs(priceAfter - p);
-    });
-    return { yes: moves[0], no: moves[1] };
-  }
+  const priceMoves = (collateral) => openingMoves(opening, collateral)(order);
   const fits = (amount) => Object.values(priceMoves(amount)).every((move) => move <= limit);
   let low = 0;
   let high = Math.ceil(order);
@@ -73,6 +74,15 @@ export function estimateLaunchDepth({ orderUsdc, maxMovePoints, openingYesPercen
     orderUsdc: order, maxMovePoints: limit, openingYesPercent: opening,
     targetUsdc: high, estimatedMovePoints: priceMoves(high),
   };
+}
+
+export function committedDepthCurve(proposal, state) {
+  if (!state.estimate || state.status === "launched") return null;
+  const collateral = Number(state.committedUsdcRaw) / 1_000_000;
+  const order = proposal.depth.orderUsdc;
+  const max = Math.max(order * 3, 10);
+  const move = openingMoves(state.openingYesPercent, collateral);
+  return { points: Array.from({ length: 37 }, (_, i) => move(max * i / 36)), atOrder: move(order) };
 }
 
 export function assessVaultDepth(proposal, vault, chainTime) {
