@@ -24,6 +24,24 @@
   const creatorToken = (id) => localStorage.getItem("launch-owner:" + id);
   let connectedWallet = null;
   let connectingWallet = null;
+  let walletEventsOff;
+  let refreshWalletPicker;
+  const devnet = "solana:devnet";
+  const registeredWallets = new Set();
+  const walletStandard = Object.freeze({
+    register(...wallets) {
+      wallets.forEach((wallet) => registeredWallets.add(wallet));
+      refreshWalletPicker?.();
+      return () => {
+        wallets.forEach((wallet) => registeredWallets.delete(wallet));
+        refreshWalletPicker?.();
+      };
+    },
+  });
+  window.addEventListener("wallet-standard:register-wallet", (event) => {
+    if (typeof event.detail === "function") event.detail(walletStandard);
+  });
+  window.dispatchEvent(new CustomEvent("wallet-standard:app-ready", { detail: walletStandard }));
   const proposalPath = location.pathname.match(/\/proposals\/([a-f0-9-]+)$/);
   function updateWalletLabel() {
     document.querySelectorAll("button.wallet[data-act='wallet']").forEach((button) => {
@@ -33,17 +51,83 @@
     const publishButton = document.querySelector("[data-act='publish']");
     if (publishButton) publishButton.textContent = "Publish proposal";
   }
-  async function connectLiveWallet() {
-    if (connectedWallet) return connectedWallet;
-    const provider = window.phantom?.solana ?? window.solflare ?? window.solana;
-    if (!provider?.connect || !provider?.signTransaction) {
-      throw new Error("No Solana wallet detected. Open Pencils in Phantom’s browser or install its extension.");
+  function walletOptions() {
+    const options = [...registeredWallets].flatMap((wallet) => {
+      const features = wallet.features;
+      const signer = features?.["solana:signTransaction"];
+      return wallet.chains?.includes(devnet) && features?.["standard:connect"]?.connect
+        && signer?.signTransaction && signer.supportedTransactionVersions?.includes("legacy")
+        ? [{ name: wallet.name, wallet }] : [];
+    });
+    const injected = [
+      ["Backpack", window.backpack?.solana ?? window.backpack],
+      ["Phantom", window.phantom?.solana],
+      ["Solflare", window.solflare],
+      ["Solana wallet", window.solana],
+    ];
+    const seen = new Set();
+    for (const [name, provider] of injected) {
+      if (!provider?.connect || !provider?.signTransaction || seen.has(provider)) continue;
+      seen.add(provider);
+      if (!options.some((entry) => entry.name.toLowerCase() === name.toLowerCase())) options.push({ name, provider });
     }
+    return options;
+  }
+  function chooseWallet() {
+    return new Promise((resolve, reject) => {
+      const dialog = document.createElement("dialog");
+      dialog.style.cssText = "width:min(92vw,420px);padding:24px;border:1px solid var(--line);border-radius:18px;color:var(--ink)";
+      dialog.setAttribute("aria-labelledby", "solana-wallet-title");
+      dialog.innerHTML = '<h2 id="solana-wallet-title">Connect a Solana wallet</h2><p class="muted">Pencils uses Solana Devnet.</p><div class="live-actions"></div><button type="button" class="btn line" style="margin-top:16px">Cancel</button>';
+      const choices = dialog.querySelector(".live-actions");
+      let choice;
+      refreshWalletPicker = () => {
+        choices.replaceChildren();
+        for (const option of walletOptions()) {
+          const button = document.createElement("button");
+          button.className = "btn dark block";
+          button.textContent = option.name;
+          button.addEventListener("click", () => { choice = option; dialog.close(); });
+          choices.append(button);
+        }
+        if (!choices.childElementCount) choices.textContent = "No compatible wallet detected. Install a Solana wallet extension or open Pencils in your wallet’s in-app browser.";
+      };
+      dialog.querySelector(".btn.line").addEventListener("click", () => dialog.close());
+      dialog.addEventListener("close", () => {
+        refreshWalletPicker = undefined;
+        dialog.remove();
+        if (choice) resolve(choice);
+        else reject(new Error("Wallet selection cancelled"));
+      }, { once: true });
+      document.body.append(dialog);
+      refreshWalletPicker();
+      dialog.showModal();
+    });
+  }
+  async function connectLiveWallet(force = false) {
+    if (connectedWallet && !force) return connectedWallet;
     connectingWallet ??= (async () => {
-      const result = await provider.connect();
-      const address = (result?.publicKey ?? provider.publicKey)?.toBase58();
-      if (!address) throw new Error("The wallet did not return a Solana address");
-      connectedWallet = { provider, address };
+      const { wallet, provider } = await chooseWallet();
+      const feature = wallet?.features["standard:connect"];
+      const result = feature ? await feature.connect() : await provider.connect();
+      const account = feature ? result.accounts.find((item) =>
+        item.chains.includes(devnet) && item.features.includes("solana:signTransaction")) : null;
+      const address = feature ? account?.address : (result?.publicKey ?? provider.publicKey)?.toBase58();
+      if (!address) throw new Error("Enable Solana Devnet in your wallet and connect again");
+      walletEventsOff?.();
+      connectedWallet = { wallet, provider, account, address };
+      const clear = () => { connectedWallet = null; updateWalletLabel(); };
+      if (wallet) walletEventsOff = wallet.features["standard:events"]?.on("change", ({ accounts }) => {
+        if (accounts && !accounts.some((item) => item.address === address && item.chains.includes(devnet))) clear();
+      });
+      else {
+        provider.on?.("disconnect", clear);
+        provider.on?.("accountChanged", clear);
+        walletEventsOff = () => {
+          provider.removeListener?.("disconnect", clear);
+          provider.removeListener?.("accountChanged", clear);
+        };
+      }
       updateWalletLabel();
       return connectedWallet;
     })().finally(() => { connectingWallet = null; });
@@ -52,7 +136,8 @@
   async function createLiveVault(id) {
     const token = creatorToken(id);
     if (!token) throw new Error("Open the proposal in the browser that originally published it");
-    const { provider, address } = await connectLiveWallet();
+    const session = await connectLiveWallet();
+    const { address } = session;
     const options = {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
@@ -60,16 +145,19 @@
     };
     const endpoint = api + "/" + encodeURIComponent(id) + "/vault/";
     const prepared = await read(endpoint + "prepare", options);
-    if (prepared.transaction) await signDevnet(provider, prepared);
+    if (prepared.transaction) await signDevnet(session, prepared);
     await read(endpoint + "link", options);
     await refresh();
   }
-  async function signDevnet(provider, prepared) {
+  async function signDevnet({ wallet, provider, account }, prepared) {
     const { Connection, Transaction } = await import("https://esm.sh/@solana/web3.js@1.98.4");
     const connection = new Connection("https://api.devnet.solana.com", "confirmed");
     const bytes = Uint8Array.from(atob(prepared.transaction), (character) => character.charCodeAt(0));
-    const signed = await provider.signTransaction(Transaction.from(bytes));
-    const signature = await connection.sendRawTransaction(signed.serialize());
+    const signed = wallet
+      ? (await wallet.features["solana:signTransaction"].signTransaction({ account, chain: devnet, transaction: bytes }))[0]?.signedTransaction
+      : (await provider.signTransaction(Transaction.from(bytes))).serialize();
+    if (!signed?.length) throw new Error("The wallet did not return a signed transaction");
+    const signature = await connection.sendRawTransaction(signed);
     const confirmation = await connection.confirmTransaction(prepared.blockhash ? {
       signature, blockhash: prepared.blockhash, lastValidBlockHeight: prepared.lastValidBlockHeight,
     } : signature, "confirmed");
@@ -113,10 +201,11 @@
     }
     const endpoint = api + "/" + encodeURIComponent(proposal.id);
     async function submitFunding(actionName, fields = {}) {
-      const { address, provider } = await connectLiveWallet();
+      const session = await connectLiveWallet();
+      const { address } = session;
       const prepared = await read(endpoint + "/funding", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: actionName, wallet: address, ...fields }) });
-      const signature = await signDevnet(provider, prepared);
+      const signature = await signDevnet(session, prepared);
       await update();
       const link = document.createElement("a");
       link.href = "https://explorer.solana.com/tx/" + encodeURIComponent(signature) + "?cluster=devnet";
@@ -301,7 +390,7 @@
       } else if (actionsOnProposal.has(act) && id) {
         location.assign(prefix + "/proposals/" + encodeURIComponent(id));
       } else if (connect || act === "wallet") {
-        const { address } = await connectLiveWallet();
+        const { address } = await connectLiveWallet(true);
         closeSheet();
         toast("Wallet connected: " + shortA(address) + " · Solana Devnet");
       } else {
