@@ -4,6 +4,7 @@ import { assessVaultDepth } from "./depth.mjs";
 
 const require = createRequire(import.meta.url);
 const { PmAmmClient, PROTOCOL_DAO } = require("@pm-amm/sdk");
+const { i80f48ToNumber, priceFromReserves } = require("@pm-amm/sdk/math");
 const { ComputeBudgetProgram, Connection, PublicKey, Transaction, VersionedTransaction } = require("@solana/web3.js");
 const { AccountLayout, TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } = require("@solana/spl-token");
 const program = new PublicKey("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y");
@@ -218,6 +219,41 @@ export async function listLaunchedMarkets(proposals) {
   });
 }
 
+function portfolioMarketValue(market, now) {
+  if (!market) return null;
+  const yes = i80f48ToNumber(market.reserveYes);
+  const no = i80f48ToNumber(market.reserveNo);
+  const end = Number(market.endTs.toString());
+  const remainingAtAccrual = Math.max(0, end - Number(market.lastAccrualTs.toString()));
+  const liquidity = i80f48ToNumber(market.lZero) * Math.sqrt(remainingAtAccrual);
+  const basisYes = market.resolved ? Number(market.winningSide === 1)
+    : liquidity > 0 ? priceFromReserves(yes, no, liquidity) : null;
+  const poolScale = remainingAtAccrual > 0
+    ? Math.sqrt(Math.min(1, Math.max(0, end - now) / remainingAtAccrual)) : 0;
+  return { yes, no, basisYes, poolScale };
+}
+
+function portfolioLpValue(position, market, valuation) {
+  const shares = i80f48ToNumber(position.shares);
+  const poolShares = i80f48ToNumber(market.totalLpShares);
+  const deposited = Number(position.collateralDeposited.toString()) / 1e6;
+  const fraction = poolShares > 0 ? shares / poolShares : 0;
+  const { yes, no, basisYes, poolScale } = valuation;
+  const accruedYes = Math.max(0, i80f48ToNumber(market.cumYesPerShare.sub(position.yesPerShareCheckpoint))) * shares +
+    yes * (1 - poolScale) * fraction;
+  const accruedNo = Math.max(0, i80f48ToNumber(market.cumNoPerShare.sub(position.noPerShareCheckpoint))) * shares +
+    no * (1 - poolScale) * fraction;
+  const accruedValue = basisYes === null ? null : (accruedYes * basisYes + accruedNo * (1 - basisYes)) / 1e6;
+  const currentValue = accruedValue === null ? null :
+    accruedValue + (yes * basisYes + no * (1 - basisYes)) * poolScale * fraction / 1e6;
+  return {
+    deposited, shares: shares / 1e6, poolSharePercent: fraction * 100,
+    accruedYes: accruedYes / 1e6, accruedNo: accruedNo / 1e6, accruedValue, currentValue,
+    pnl: currentValue === null ? null : currentValue - deposited,
+    pnlPercent: currentValue === null || deposited <= 0 ? null : (currentValue - deposited) / deposited * 100,
+  };
+}
+
 export async function readPortfolio(address, proposals, markets) {
   const owner = parseAddress(address);
   const { client, mint } = predictClient();
@@ -227,10 +263,11 @@ export async function readPortfolio(address, proposals, markets) {
     return rows;
   }
   const marketAddresses = markets.map(({ address }) => parseAddress(address));
-  const [tokenAccounts, commits, lpPositions] = await Promise.all([
+  const [tokenAccounts, commits, lpPositions, marketAccounts] = await Promise.all([
     connection.getTokenAccountsByOwner(owner, { programId: TOKEN_PROGRAM_ID }),
     readAccounts(client.accounts.commitPosition, proposals.map(({ vault }) => client.commitPosition(parseAddress(vault), owner))),
     readAccounts(client.accounts.lpPosition, marketAddresses.map((market) => client.lpPosition(market, owner))),
+    readAccounts(client.accounts.market, marketAddresses),
   ]);
   const balances = new Map();
   for (const { account } of tokenAccounts.value) {
@@ -239,10 +276,16 @@ export async function readPortfolio(address, proposals, markets) {
     balances.set(key, (balances.get(key) ?? 0n) + amount);
   }
   const amount = (mintAddress) => (balances.get(mintAddress.toBase58()) ?? 0n).toString();
+  const now = Math.floor(Date.now() / 1000);
+  const valuations = marketAccounts.map((market) => portfolioMarketValue(market, now));
   const positions = markets.flatMap((market, index) => [
     { side: "yes", amount: amount(client.yesMint(marketAddresses[index])) },
     { side: "no", amount: amount(client.noMint(marketAddresses[index])) },
-  ].filter(({ amount }) => amount !== "0").map((position) => ({ ...market, ...position })));
+  ].filter(({ amount }) => amount !== "0").map((position) => {
+    const price = valuations[index]?.basisYes;
+    const value = price == null ? null : Number(position.amount) / 1e6 * (position.side === "yes" ? price : 1 - price);
+    return { ...market, ...position, value };
+  }));
   const launchedIds = new Set(markets.map(({ proposalId }) => proposalId));
   const commitments = commits.flatMap((commit, index) => {
     if (!commit) return [];
@@ -255,7 +298,11 @@ export async function readPortfolio(address, proposals, markets) {
   const vaultStates = await readProposalStates(proposals.filter(({ id }) => unclaimed.has(id)));
   const refundable = new Set(vaultStates.filter(({ readiness }) => readiness?.refundOpen).map(({ id }) => id));
   for (const commitment of commitments) commitment.refundOpen = refundable.has(commitment.id);
-  const liquidity = markets.filter((_, index) => lpPositions[index] && !lpPositions[index].shares.isZero());
+  const liquidity = markets.flatMap((market, index) => {
+    const position = lpPositions[index];
+    if (!position || position.shares.isZero() || !marketAccounts[index]) return [];
+    return [{ ...market, ...portfolioLpValue(position, marketAccounts[index], valuations[index]) }];
+  });
   return { balance: amount(mint), positions, commitments, liquidity };
 }
 
@@ -287,25 +334,31 @@ export async function prepareFundingAction(proposal, { wallet, action, side, amo
       ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }),
       await client.ix.launchVaultMarket({ payer: signer, vault, marketId: vaultId(proposal) }),
     );
-  } else if (action === "refund") {
-    if (!state.refundOpen) throw Object.assign(new Error("Predict has not opened refunds for this vault"), { status: 409 });
+  } else if (action === "refund" || action === "claim-lp") {
+    const refund = action === "refund";
+    if (refund && !state.refundOpen) throw Object.assign(new Error("Predict has not opened refunds for this vault"), { status: 409 });
+    if (!refund && (state.status !== "launched" || !state.market)) {
+      throw Object.assign(new Error("LP shares are claimable after the market launches"), { status: 409 });
+    }
     const position = await client.fetchCommitPosition(vault, signer);
     if (!position || position.yesAmount.isZero() && position.noAmount.isZero()) {
       throw Object.assign(new Error("This wallet has no commitment in this vault"), { status: 404 });
     }
     if (position.claimed) throw Object.assign(new Error("This wallet already claimed its commitment"), { status: 409 });
-    instructions.push(
-      createAssociatedTokenAccountIdempotentInstruction(signer, getAssociatedTokenAddressSync(mint, signer), signer, mint),
-      await client.ix.refundCommit({ signer, vault }),
-    );
+    if (refund) {
+      instructions.push(
+        createAssociatedTokenAccountIdempotentInstruction(signer, getAssociatedTokenAddressSync(mint, signer), signer, mint),
+        await client.ix.refundCommit({ signer, vault }),
+      );
+    } else instructions.push(await client.ix.claimCommitter({ signer, vault, market: parseAddress(state.market) }));
   } else {
-    throw Object.assign(new Error("Choose commit, launch or refund"), { status: 400 });
+    throw Object.assign(new Error("Choose commit, launch, refund or LP claim"), { status: 400 });
   }
   const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
   const transaction = new Transaction({ feePayer: signer, recentBlockhash: blockhash }).add(...instructions);
-  if (action === "refund") {
+  if (action === "refund" || action === "claim-lp") {
     const preview = await connection.simulateTransaction(new VersionedTransaction(transaction.compileMessage()), { sigVerify: false });
-    if (preview.value.err) throw Object.assign(new Error("Predict could not verify this refund. Check your devnet SOL balance and try again."), { status: 422 });
+    if (preview.value.err) throw Object.assign(new Error("Predict could not verify this claim. Check your devnet SOL balance and try again."), { status: 422 });
   }
   return { blockhash, lastValidBlockHeight, transaction: transaction.serialize({ requireAllSignatures: false }).toString("base64") };
 }

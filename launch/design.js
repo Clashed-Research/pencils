@@ -30,7 +30,7 @@
   let portfolio = null;
   let portfolioError = "";
   let portfolioRequest;
-  let portfolioRefund;
+  let portfolioClaim;
   let pollVault;
   let connectingWallet = null;
   let walletEventsOff;
@@ -442,27 +442,41 @@
       const outcome = position.winningSide === 1 ? "YES" : "NO";
       const result = position.resolved ? ` · Resolved ${outcome}${outcome === side ? " · Winning shares" : ""}`
         : Date.now() >= position.endsAt * 1000 ? " · Awaiting resolution" : "";
-      return `<div class="prow"><div><a class="ti" href="${esc(position.path)}">${esc(position.question)}</a><div class="mt"><span class="side ${position.side}">${side}</span> ${tradeAmount(position.amount)} shares${result}</div></div></div>`;
+      return `<div class="prow"><div><a class="ti" href="${esc(position.path)}">${esc(position.question)}</a><div class="mt"><span class="side ${position.side}">${side}</span> ${tradeAmount(position.amount)} shares${result}</div>${position.value != null ? `<div class="mt">Estimated value ${displayMoney(position.value)}</div>` : ""}</div></div>`;
     }).join("");
     const block = (title, rows, empty) => `<section class="blk"><h3>${title}</h3>${rows || `<div class="empty"><p>${empty}</p></div>`}</section>`;
-    const receipt = portfolioRefund?.session === connectedWallet ? portfolioRefund : null;
+    const receipt = portfolioClaim?.session === connectedWallet ? portfolioClaim : null;
     const commitments = portfolio.commitments.map((commit) => {
       const result = receipt?.id === commit.id ? receipt : null;
+      const action = commit.claimed ? "" : commit.refundOpen ? "refund" : commit.launched ? "claim-lp" : "";
       const label = commit.claimed ? commit.launched ? "LP claimed" : "Refund claimed"
-        : commit.refundOpen ? "Refund available" : commit.launched ? "Market launched" : "View vault status on Launch";
+        : commit.refundOpen ? "Refund available" : commit.launched ? "LP shares available" : "View vault status on Launch";
       return `<div class="prow"><div><a class="ti" href="${prefix}/proposals/${encodeURIComponent(commit.id)}">${esc(commit.question)}</a>
         <div class="mt">${tradeAmount(commit.total)} mUSDC committed · ${label}</div>
-        ${result ? `<div role="status">${result.signature ? `<a href="https://explorer.solana.com/tx/${encodeURIComponent(result.signature)}?cluster=devnet">View confirmed refund</a>` : esc(result.message)}</div>` : ""}
-        </div>${commit.refundOpen ? `<button class="btn dark sm" data-portfolio-refund="${esc(commit.id)}" ${receipt?.pending ? "disabled" : ""}>Claim refund</button>` : ""}</div>`;
+        ${result ? `<div role="status">${result.signature ? `<a href="https://explorer.solana.com/tx/${encodeURIComponent(result.signature)}?cluster=devnet">${result.action === "refund" ? "View confirmed refund" : "View confirmed LP claim"}</a>` : esc(result.message)}</div>` : ""}
+        </div>${action ? `<button class="btn dark sm" data-portfolio-claim="${esc(commit.id)}" data-claim-action="${action}" ${receipt?.pending ? "disabled" : ""}>${action === "refund" ? "Claim refund" : "Claim LP shares"}</button>` : ""}</div>`;
     }).join("");
-    const liquidity = portfolio.liquidity.map((market) => `<div class="prow"><div><a class="ti" href="${esc(market.path)}">${esc(market.question)}</a><div class="mt">LP shares held</div></div></div>`).join("");
+    const liquidity = portfolio.liquidity.map((market) => `<div class="prow"><div>
+      <a class="ti" href="${esc(market.path)}">${esc(market.question)}</a>
+      <dl class="kv">
+        <div><dt>LP shares</dt><dd>${displayNumber(market.shares, 6)} · ${displayNumber(market.poolSharePercent)}% of pool</dd></div>
+        <div><dt>On-chain deposit basis</dt><dd>${displayMoney(market.deposited)}</dd></div>
+        <div><dt>Estimated LP value</dt><dd>${displayMoney(market.currentValue)}</dd></div>
+        <div><dt>Estimated LP P&amp;L</dt><dd>${market.pnl == null ? "Unavailable" : `${displaySigned(market.pnl)} mUSDC${market.pnlPercent == null ? "" : ` (${displaySigned(market.pnlPercent)}%)`}`}</dd></div>
+        <div><dt>Estimated unclaimed LP proceeds</dt><dd>${displayNumber(market.accruedYes, 6)} YES · ${displayNumber(market.accruedNo, 6)} NO${market.accruedValue == null ? "" : ` · ${displayMoney(market.accruedValue)}`}</dd></div>
+      </dl></div></div>`).join("");
     return heading + `<div class="psum"><div>Wallet balance<b>${tradeAmount(portfolio.balance)} mUSDC</b></div></div><button class="btn line sm" data-refresh-portfolio>Refresh portfolio</button>` +
       (portfolioError ? `<p role="status">${esc(portfolioError)}</p>` : "") +
       block("Positions", positionRows(portfolio.positions.filter((position) => !position.resolved)), "No open or pending positions in Pencils markets.") +
       block("Resolved", positionRows(portfolio.positions.filter((position) => position.resolved)), "No resolved positions.") +
       block("Launch commitments", commitments, "No liquidity commitments in Pencils vaults.") +
-      block("LP positions", liquidity, "No LP shares held in Pencils markets.") + "</div>";
+      block("LP positions", liquidity, "No LP shares held. Claim eligible shares under Launch commitments.") +
+      `<p class="note">LP value includes estimated unclaimed proceeds. P&amp;L uses the deposit basis and excludes prior withdrawals and claims. Predict distributes swap fees to the protocol and market creator.</p></div>`;
   };
+
+  const displayNumber = (value, digits = 2) => Number(value).toLocaleString(undefined, { maximumFractionDigits: digits });
+  const displayMoney = (value) => value == null ? "Unavailable" : displayNumber(value) + " mUSDC";
+  const displaySigned = (value) => value.toLocaleString(undefined, { maximumFractionDigits: 2, signDisplay: "exceptZero" });
 
   async function loadPortfolio() {
     const session = connectedWallet;
@@ -484,18 +498,20 @@
 
   document.addEventListener("click", (event) => {
     if (event.target.closest("[data-refresh-portfolio]")) loadPortfolio();
-    const refund = event.target.closest("[data-portfolio-refund]");
-    if (refund) claimPortfolioRefund(refund.dataset.portfolioRefund);
+    const button = event.target.closest("[data-portfolio-claim]");
+    if (button) claimFromPortfolio(button.dataset.portfolioClaim, button.dataset.claimAction);
   });
 
-  async function claimPortfolioRefund(id) {
+  async function claimFromPortfolio(id, action) {
     const session = connectedWallet;
-    if (!session || portfolioRefund?.pending || !portfolio?.commitments.some((commit) => commit.id === id && commit.refundOpen)) return;
-    const claim = { session, id, pending: true, message: "Approve the refund in your wallet." };
-    portfolioRefund = claim;
+    const commitment = portfolio?.commitments.find((commit) => commit.id === id);
+    if (!session || portfolioClaim?.pending || !commitment || commitment.claimed ||
+        !(action === "refund" && commitment.refundOpen || action === "claim-lp" && commitment.launched)) return;
+    const claim = { session, id, action, pending: true, message: "Approve the claim in your wallet." };
+    portfolioClaim = claim;
     rerender();
     try {
-      claim.signature = await signFundingAction(session, id, "refund");
+      claim.signature = await signFundingAction(session, id, action);
       if (connectedWallet === session) {
         const commitment = portfolio.commitments.find((commit) => commit.id === id);
         if (commitment) Object.assign(commitment, { claimed: true, refundOpen: false });
