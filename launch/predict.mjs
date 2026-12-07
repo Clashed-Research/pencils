@@ -99,12 +99,42 @@ export async function checkVault(proposal, address) {
   if (chainTime === null) throw Object.assign(new Error("Devnet time is unavailable"), { status: 503 });
   const state = assessVaultDepth(proposal, vault, chainTime);
   const market = state.market ? await client.fetchMarket(vault.market) : null;
+  const tradeEndsAt = market ? Number(market.endTs.toString()) : null;
+  const deadline = resolutionDeadline(proposal.rules);
+  const resolutionOpensAt = market && !Number.isNaN(deadline)
+    ? Math.max(tradeEndsAt, deadline === null ? 0 : Math.ceil(deadline / 1000)) : null;
   return {
     network: "devnet", vault: vaultAddress.toBase58(), ...state,
     marketId: market?.marketId.toString() ?? null,
-    tradeEndsAt: market ? Number(market.endTs.toString()) : null,
-    tradeStatus: market ? market.resolved ? "resolved" : chainTime >= Number(market.endTs.toString()) ? "closed" : "open" : null,
+    tradeEndsAt,
+    tradeStatus: market ? market.resolved ? "resolved" : chainTime >= tradeEndsAt ? "closed" : "open" : null,
+    resolutionAuthority: market?.authority.toBase58() ?? null,
+    resolutionOpensAt,
+    canResolve: resolutionOpensAt !== null && !market.resolved && chainTime >= resolutionOpensAt,
+    winningSide: market?.resolved ? market.winningSide === 1 ? "yes" : market.winningSide === 2 ? "no" : null : null,
   };
+}
+
+export async function prepareResolution(proposal, { wallet, side }) {
+  const signer = parseAddress(wallet);
+  if (side !== "yes" && side !== "no") {
+    throw Object.assign(new Error("Choose YES or NO to resolve this market"), { status: 400 });
+  }
+  const state = await checkVault(proposal, proposal.vault);
+  if (state.resolutionAuthority !== signer.toBase58()) {
+    throw Object.assign(new Error("Only the market creator wallet can resolve this market"), { status: 403 });
+  }
+  if (state.tradeStatus === "resolved") throw Object.assign(new Error("This market is already resolved"), { status: 409 });
+  if (!state.canResolve) {
+    throw Object.assign(new Error("Resolution opens after both trading and the published deadline have ended"), { status: 409 });
+  }
+  const { client } = predictClient();
+  const market = parseAddress(state.market);
+  const instruction = await client.ix.resolveMarket({ signer, market, side });
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
+  const transaction = new Transaction({ feePayer: signer, recentBlockhash: blockhash })
+    .add(ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), instruction);
+  return { blockhash, lastValidBlockHeight, transaction: transaction.serialize({ requireAllSignatures: false }).toString("base64") };
 }
 
 export async function readProposalStates(proposals) {

@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { estimateLaunchDepth, resolutionDeadline } from "./depth.mjs";
-import { checkVault, listLaunchedMarkets, prepareFundingAction, prepareTrade, prepareVault, readPortfolio, readProposalStates, verifyProposalVault } from "./predict.mjs";
+import { checkVault, listLaunchedMarkets, prepareFundingAction, prepareResolution, prepareTrade, prepareVault, readPortfolio, readProposalStates, verifyProposalVault } from "./predict.mjs";
 
 const db = new DatabaseSync(process.env.LAUNCH_DB || "launch.sqlite");
 db.exec(`CREATE TABLE IF NOT EXISTS proposals (
@@ -218,6 +218,23 @@ createServer(async (req, res) => {
     return json(res, 200, withDepth(row));
   }
   const readiness = path.match(/^\/api\/v1\/proposals\/([a-f0-9-]+)\/readiness$/);
+  const resolution = path.match(/^\/api\/v1\/proposals\/([a-f0-9-]+)\/resolution$/);
+  if (req.method === "POST" && resolution) {
+    const row = get.get(resolution[1]);
+    if (!row || !getWallet.get(resolution[1])?.vault) return json(res, 404, { error: "Proposal not found" });
+    let body;
+    try {
+      body = await readJson(req);
+      if (typeof body?.wallet !== "string") throw new Error("Connect the creator wallet");
+    } catch (error) {
+      return json(res, 400, { error: error.message });
+    }
+    try {
+      return json(res, 200, await prepareResolution(withDepth(row), body));
+    } catch (error) {
+      return json(res, error.status || 502, { error: error.status ? error.message : "Unable to prepare the resolution on Solana devnet" });
+    }
+  }
   const trade = path.match(/^\/api\/v1\/proposals\/([a-f0-9-]+)\/trade$/);
   if (req.method === "POST" && trade) {
     const row = get.get(trade[1]);

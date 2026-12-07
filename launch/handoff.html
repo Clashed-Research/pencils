@@ -936,7 +936,7 @@ function vNew(){if(!S.draft)S.draft=blankDraft();const d=S.draft,st=S.wstep;cons
   <div class="field"><label for="dno">Resolves NO if</label><textarea id="dno" data-d="no" placeholder="What counts as NO, including if nothing happens.">${esc(d.no)}</textarea></div></div>
   <div class="field"><label for="dsrc">Source that settles it</label><input id="dsrc" data-d="src" type="url" inputmode="url" placeholder="https://" value="${esc(d.src)}"></div>
   <div class="two"><div class="field"><label for="ddl">Resolution deadline (UTC)</label><input id="ddl" data-d="dl" type="datetime-local" value="${esc(d.dl)}"></div>
-  <div class="field"><label for="dres">Named resolver</label><input id="dres" data-d="resolver" placeholder="Who publishes the outcome" value="${esc(d.resolver)}"></div></div>
+  <div class="field"><label for="dres">Creator display name</label><input id="dres" data-d="resolver" placeholder="Name shown as resolver" value="${esc(d.resolver)}"><p class="note">The wallet that creates the vault resolves the market.</p></div></div>
   <div class="field"><label for="dtop">Topic</label><select id="dtop" data-d="topic">${TOPICS.map(t=>`<option ${d.topic===t?'selected':''}>${t}</option>`).join('')}</select></div>
   <div class="field"><label for="dnotes">Additional rules or disclaimer (optional)</label><textarea id="dnotes" data-d="notes" maxlength="500" placeholder="Describe edge cases, source fallbacks, or other conditions.">${esc(d.notes??'')}</textarea></div>
   <div class="wnav"><a class="btn line" href="#launch">Cancel</a><button class="btn dark" data-wstep="2" ${ok1?'':'disabled'}>Next: liquidity target</button></div></div>`;

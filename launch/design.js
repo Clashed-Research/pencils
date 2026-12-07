@@ -61,6 +61,7 @@
     });
     const publishButton = document.querySelector("[data-act='publish']");
     if (publishButton) publishButton.textContent = "Save private proposal";
+    updateResolutionPanel();
   }
   function walletOptions() {
     const options = [...registeredWallets].flatMap((wallet) => {
@@ -361,6 +362,31 @@
   const renderNotFound = notFound;
   let directMarket;
   let directMarketError;
+  let resolutionPending = false;
+  let resolutionSignature;
+
+  function updateResolutionPanel() {
+    const panel = document.querySelector("#market-resolution");
+    if (!panel || !directMarket) return;
+    const { state } = directMarket;
+    const note = panel.querySelector("[data-resolver-status]");
+    const authority = state.resolutionAuthority;
+    const creatorConnected = authority && connectedWallet?.address === authority;
+    panel.querySelector("form").hidden = !creatorConnected || !state.canResolve;
+    panel.querySelector("[data-connect-resolver]").style.display = connectedWallet || !state.canResolve ? "none" : "";
+    if (state.winningSide) note.textContent = "Resolved " + state.winningSide.toUpperCase() + " on Solana devnet.";
+    else if (!state.resolutionOpensAt) note.textContent = "Resolution availability could not be verified.";
+    else if (!state.canResolve) note.textContent = "The creator can resolve from " + new Date(state.resolutionOpensAt * 1000)
+      .toLocaleString(undefined, { dateStyle: "medium", timeStyle: "long" }) + ".";
+    else if (!creatorConnected) note.textContent = "Only the wallet that created the vault can resolve this market.";
+    else note.textContent = "Check the published evidence and choose the final outcome.";
+    if (resolutionSignature) {
+      const link = document.createElement("a");
+      link.href = "https://explorer.solana.com/tx/" + encodeURIComponent(resolutionSignature) + "?cluster=devnet";
+      link.textContent = "View confirmed resolution";
+      note.append(" ", link);
+    }
+  }
 
   function confirmedMarketDetail() {
     if (!directMarket) {
@@ -378,6 +404,16 @@
           <dl class="kv rmeta"><div><dt>Source</dt><dd><a href="${esc(proposal.src)}">View evidence source</a></dd></div><div><dt>Named resolver</dt><dd>${esc(proposal.resolver)}</dd></div></dl>
         </section>
         <section class="blk"><h3>Launch record</h3><dl class="kv rmeta"><div><dt>Confirmed market</dt><dd style="overflow-wrap:anywhere"><a class="mono" href="${esc(explorer)}">${esc(state.market)}</a></dd></div><div><dt>Proposal</dt><dd><a href="${prefix}/proposals/${encodeURIComponent(proposal.id)}">View on Pencils Launch</a></dd></div></dl></section>
+        <section class="blk" id="market-resolution"><h3>Market resolution</h3>
+          <p data-resolver-status role="status"></p>
+          ${state.resolutionAuthority ? `<dl class="kv rmeta"><div><dt>Creator wallet</dt><dd style="overflow-wrap:anywhere">${esc(state.resolutionAuthority)}</dd></div></dl>` : ""}
+          <button type="button" class="btn line" data-act="wallet" data-connect-resolver style="display:none">Connect creator wallet</button>
+          <form id="buzz-resolve" hidden>
+            <div class="live-actions"><label>Final outcome<select name="side" required><option value="">Choose YES or NO</option><option value="yes">YES</option><option value="no">NO</option></select></label>
+            <button class="btn dark" type="submit" ${resolutionPending ? "disabled" : ""}>Resolve market</button></div>
+            <p data-resolution-message role="status"></p>
+          </form>
+        </section>
       </div><aside><section class="tp">
         <h3>Trade on Pencils.buzz</h3>
         <p>Powered by Predict on Solana devnet. Trades use test funds.</p>
@@ -616,6 +652,34 @@
 
   document.addEventListener("submit", async (event) => {
     const form = event.target;
+    if (form.id === "buzz-resolve") {
+      event.preventDefault();
+      const session = connectedWallet;
+      const market = directMarket;
+      if (resolutionPending || !session || !market?.state.canResolve || session.address !== market.state.resolutionAuthority) return;
+      const side = form.elements.side.value;
+      if (side !== "yes" && side !== "no") return;
+      if (!window.confirm(`Resolve “${market.proposal.q}” as ${side.toUpperCase()}? This result is final.`)) return;
+      resolutionPending = true;
+      const message = form.querySelector("[data-resolution-message]");
+      const button = form.querySelector("button");
+      button.disabled = true;
+      message.textContent = "Approve the resolution in your wallet.";
+      try {
+        const prepared = await read(api + "/" + encodeURIComponent(market.proposal.id) + "/resolution", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ wallet: session.address, side }),
+        });
+        resolutionSignature = await signDevnet(session, prepared);
+        await loadDirectMarket(market.proposal.id);
+      } catch (error) {
+        message.textContent = error.message;
+      } finally {
+        resolutionPending = false;
+        button.disabled = false;
+      }
+      return;
+    }
     if (form.id !== "buzz-trade") return;
     event.preventDefault();
     const button = form.querySelector("button");
