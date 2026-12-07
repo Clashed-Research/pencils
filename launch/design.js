@@ -22,6 +22,10 @@
   }
 
   const creatorToken = (id) => localStorage.getItem("launch-owner:" + id);
+  function readProposal(id) {
+    const token = creatorToken(id);
+    return read(api + "/" + encodeURIComponent(id), token ? { headers: { Authorization: "Bearer " + token } } : undefined);
+  }
   let connectedWallet = null;
   let portfolio = null;
   let portfolioError = "";
@@ -56,7 +60,7 @@
       button.classList.toggle("off", !connectedWallet);
     });
     const publishButton = document.querySelector("[data-act='publish']");
-    if (publishButton) publishButton.textContent = "Publish proposal";
+    if (publishButton) publishButton.textContent = "Save private proposal";
   }
   function walletOptions() {
     const options = [...registeredWallets].flatMap((wallet) => {
@@ -216,7 +220,8 @@
     const refund = wrapper.querySelector(".flow > div:last-child span:last-child");
     if (refund) refund.textContent = "If a vault falls below its on-chain minimum at funding close, or the launch window expires without a launch, connect the wallet that committed and claim your mUSDC here.";
     const share = wrapper.querySelector(".sharebox");
-    if (share) {
+    if (share && !proposal.vault) share.remove();
+    if (share && proposal.vault) {
       const url = new URL(prefix + "/proposals/" + proposal.id, location.origin).href;
       share.querySelector(".u").textContent = url;
       share.querySelector("[data-copy]").dataset.copy = url;
@@ -231,16 +236,30 @@
       button.className = "btn dark block lg";
       button.textContent = label;
       button.addEventListener("click", async () => {
-        button.disabled = true;
+        const buttons = [...actions.querySelectorAll("button")];
+        buttons.forEach((control) => { control.disabled = true; });
         try { await perform(); } catch (error) { status.textContent = error.message; }
-        finally { button.disabled = false; }
+        finally { buttons.forEach((control) => { control.disabled = false; }); }
       });
       actions.append(button);
     }
     if (!proposal.vault) {
       status.textContent = targetText + " Backers have " + fundingWindowLabel(proposal.fundingHours)
-        + " after the vault is created to commit. This window is fixed on-chain.";
-      if (creatorToken(proposal.id)) action("Create vault with wallet", () => createLiveVault(proposal.id));
+        + " after the vault is created to commit. This proposal is private to this browser until the vault is confirmed.";
+      if (creatorToken(proposal.id)) {
+        action("Create vault with wallet", () => createLiveVault(proposal.id));
+        action("Delete draft", async () => {
+          if (!window.confirm("Delete this private proposal draft?")) return;
+          await read(api + "/" + encodeURIComponent(proposal.id), {
+            method: "DELETE", headers: { Authorization: "Bearer " + creatorToken(proposal.id) },
+          });
+          localStorage.removeItem("launch-owner:" + proposal.id);
+          PR = PR.filter(({ id }) => id !== proposal.id);
+          S.ltab = "proposed";
+          go("launch");
+          toast("Private draft deleted");
+        });
+      }
       return;
     }
     const endpoint = api + "/" + encodeURIComponent(proposal.id);
@@ -396,7 +415,7 @@
     const proposals = PR;
     const markets = MK;
     const launched = new Set(markets.map((market) => market.id));
-    PR = preset === "funding" ? proposals.filter((proposal) => !launched.has(proposal.id) && proposal.status !== "launched") : [];
+    PR = preset === "funding" ? proposals.filter((proposal) => proposal.vault && !launched.has(proposal.id) && proposal.status !== "launched") : [];
     MK = preset === "funding" ? [] : markets.filter((market) =>
       market.status === "resolved" || market.status === "trading" && market.endsAt > Date.now());
     try {
@@ -533,12 +552,20 @@
 
   async function refresh() {
     const rows = (await read(api + "?readiness=1")).filter((row) => row.depth);
-    PR.splice(0, PR.length, ...rows.map(proposalFromRow));
     const hash = location.hash.slice(1);
-    if (hash.startsWith("p-") && !P(hash.slice(2))) {
-      const row = await read(api + "/" + encodeURIComponent(hash.slice(2)));
-      if (row.depth) PR.push(proposalFromRow(row));
+    const seen = new Set(rows.map(({ id }) => id));
+    if (hash === "launch") {
+      const mine = Object.keys(localStorage)
+        .filter((key) => key.startsWith("launch-owner:"))
+        .map((key) => key.slice("launch-owner:".length))
+        .filter((id) => !seen.has(id));
+      const drafts = await Promise.allSettled(mine.map(readProposal));
+      for (const draft of drafts) if (draft.status === "fulfilled" && draft.value.depth && !draft.value.vault) rows.push(draft.value);
+    } else if (hash.startsWith("p-") && !seen.has(hash.slice(2))) {
+      const row = await readProposal(hash.slice(2));
+      if (row.depth) rows.push(row);
     }
+    PR.splice(0, PR.length, ...rows.map(proposalFromRow));
     rerender();
   }
 
@@ -649,7 +676,7 @@
     S.draft = null;
     S.wstep = 1;
     go("p-" + row.id);
-    toast("Published on Pencils");
+    toast("Private proposal saved");
   }
 
   let publishing = false;

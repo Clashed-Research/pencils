@@ -10,7 +10,6 @@ db.exec(`CREATE TABLE IF NOT EXISTS proposals (
   id TEXT PRIMARY KEY, question TEXT NOT NULL, rules TEXT NOT NULL,
   source TEXT NOT NULL, created_at TEXT NOT NULL
 )`);
-const list = db.prepare("SELECT * FROM proposals ORDER BY created_at DESC LIMIT 100");
 const get = db.prepare("SELECT * FROM proposals WHERE id = ?");
 const insert = db.prepare("INSERT INTO proposals VALUES (?, ?, ?, ?, ?)");
 db.exec(`CREATE TABLE IF NOT EXISTS proposal_depth (
@@ -22,9 +21,14 @@ db.exec(`CREATE TABLE IF NOT EXISTS proposal_wallet (
   proposal_id TEXT PRIMARY KEY REFERENCES proposals(id),
   token_hash BLOB NOT NULL, vault TEXT UNIQUE
 )`);
+const list = db.prepare(`SELECT p.* FROM proposals p JOIN proposal_wallet w ON p.id = w.proposal_id
+  WHERE w.vault IS NOT NULL ORDER BY p.created_at DESC LIMIT 100`);
 const getWallet = db.prepare("SELECT token_hash, vault FROM proposal_wallet WHERE proposal_id = ?");
 const insertWallet = db.prepare("INSERT INTO proposal_wallet (proposal_id, token_hash) VALUES (?, ?)");
 const linkVault = db.prepare("UPDATE proposal_wallet SET vault = ? WHERE proposal_id = ? AND vault IS NULL");
+const deleteDraftWallet = db.prepare("DELETE FROM proposal_wallet WHERE proposal_id = ? AND vault IS NULL");
+const deleteDraftDepth = db.prepare("DELETE FROM proposal_depth WHERE proposal_id = ?");
+const deleteDraft = db.prepare("DELETE FROM proposals WHERE id = ?");
 const linkedProposals = db.prepare(`SELECT p.id, p.question, w.vault
   FROM proposals p JOIN proposal_wallet w ON p.id = w.proposal_id
   WHERE w.vault IS NOT NULL ORDER BY p.created_at DESC LIMIT 100`);
@@ -39,6 +43,10 @@ async function readMarketFeed() {
   return marketFeedRequest;
 }
 const tokenHash = (token) => createHash("sha256").update(token).digest();
+function ownsProposal(req, owner) {
+  const token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+  return Boolean(owner && token && timingSafeEqual(owner.token_hash, tokenHash(token)));
+}
 function withDepth(proposal) {
   const record = getDepth.get(proposal.id);
   return { ...proposal, depth: record ? JSON.parse(record.estimate) : null, vault: getWallet.get(proposal.id)?.vault ?? null };
@@ -155,9 +163,8 @@ createServer(async (req, res) => {
   if (req.method === "POST" && walletAction) {
     const [, id, action] = walletAction;
     const owner = getWallet.get(id);
-    const token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
-    if (!owner || !token || !timingSafeEqual(owner.token_hash, tokenHash(token))) {
-      return json(res, 403, { error: "Open this proposal in the browser that published it" });
+    if (!ownsProposal(req, owner)) {
+      return json(res, 404, { error: "Proposal not found. Open your private draft in the browser that saved it." });
     }
     if (owner.vault) return json(res, 200, { vault: owner.vault, transaction: null });
     let body;
@@ -171,18 +178,39 @@ createServer(async (req, res) => {
     try {
       if (action === "prepare") return json(res, 200, await prepareVault(proposal, body.wallet));
       const vault = await verifyProposalVault(proposal, body.wallet);
-      linkVault.run(vault, id);
-      return json(res, 200, { vault });
+      if (linkVault.run(vault, id).changes) return json(res, 200, { vault });
+      const linked = getWallet.get(id)?.vault;
+      return linked ? json(res, 200, { vault: linked }) : json(res, 404, { error: "Proposal not found" });
     } catch (error) {
       return json(res, error.status || 502, { error: error.status ? error.message : "Unable to verify the devnet transaction" });
     }
   }
   const match = path.match(/^\/api\/v1\/proposals\/([a-f0-9-]+)$/);
+  if (req.method === "DELETE" && match) {
+    const id = match[1];
+    const owner = getWallet.get(id);
+    if (!ownsProposal(req, owner)) return json(res, 404, { error: "Proposal not found" });
+    if (owner.vault) return json(res, 409, { error: "A proposal with a confirmed vault cannot be deleted" });
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      if (!deleteDraftWallet.run(id).changes) {
+        db.exec("ROLLBACK");
+        return json(res, 409, { error: "This proposal is no longer a private draft" });
+      }
+      deleteDraftDepth.run(id);
+      deleteDraft.run(id);
+      db.exec("COMMIT");
+      return json(res, 200, { deleted: true });
+    } catch {
+      db.exec("ROLLBACK");
+      return json(res, 500, { error: "Could not delete the draft" });
+    }
+  }
   if (req.method === "GET" && match) {
-    const proposal = get.get(match[1]);
-    return proposal
-      ? json(res, 200, withDepth(proposal))
-      : json(res, 404, { error: "Proposal not found" });
+    const row = get.get(match[1]);
+    const owner = row && getWallet.get(match[1]);
+    if (!row || !owner?.vault && !ownsProposal(req, owner)) return json(res, 404, { error: "Proposal not found" });
+    return json(res, 200, withDepth(row));
   }
   const readiness = path.match(/^\/api\/v1\/proposals\/([a-f0-9-]+)\/readiness$/);
   const trade = path.match(/^\/api\/v1\/proposals\/([a-f0-9-]+)\/trade$/);
@@ -190,7 +218,8 @@ createServer(async (req, res) => {
     const row = get.get(trade[1]);
     if (!row) return json(res, 404, { error: "Proposal not found" });
     const proposal = withDepth(row);
-    if (!proposal.depth || !proposal.vault) return json(res, 409, { error: "This proposal has no launched market" });
+    if (!proposal.vault) return json(res, 404, { error: "Proposal not found" });
+    if (!proposal.depth) return json(res, 409, { error: "This proposal has no launched market" });
     let body;
     try {
       body = await readJson(req);
@@ -207,7 +236,7 @@ createServer(async (req, res) => {
   const funding = path.match(/^\/api\/v1\/proposals\/([a-f0-9-]+)\/funding$/);
   if (req.method === "POST" && funding) {
     const row = get.get(funding[1]);
-    if (!row) return json(res, 404, { error: "Proposal not found" });
+    if (!row || !getWallet.get(funding[1])?.vault) return json(res, 404, { error: "Proposal not found" });
     let body;
     try {
       body = await readJson(req);
@@ -225,9 +254,10 @@ createServer(async (req, res) => {
     const row = get.get(readiness[1]);
     if (!row) return json(res, 404, { error: "Proposal not found" });
     const proposal = withDepth(row);
+    if (!proposal.vault) return json(res, 404, { error: "Proposal not found" });
     if (!proposal.depth) return json(res, 422, { error: "This proposal has no depth settings" });
     try {
-      return json(res, 200, await checkVault(proposal, proposal.vault ?? searchParams.get("vault")));
+      return json(res, 200, await checkVault(proposal, proposal.vault));
     } catch (error) {
       return json(res, error.status || 502, { error: error.status ? error.message : "Unable to read the devnet vault" });
     }

@@ -840,7 +840,7 @@ function wireCalc(id,o,onchange){const box=$('#'+id);if(!box)return;const upd=()
  box.addEventListener('input',e=>{const k=e.target.dataset.c;if(!k)return;let v=parseFloat(e.target.value);if(!isFinite(v))return;const lim={order:[1,1000],move:[.5,30],p0:[5,95]}[k];v=clamp(v,lim[0],lim[1]);o[k]=v;$$(`[data-c=${k}]`,box).forEach(i=>{if(i!==e.target)i.value=v});upd();save()});
  const ch=$('[data-out=chart]',box);fig(ch,()=>{const r=depthTarget(o.order,o.move,o.p0/100);depthChart(ch,{P:o.p0/100,L:r.L,order:o.order,move:o.move})})}
 function vLaunch(){PR.forEach(syncStatus);const groups={funding:PR.filter(p=>p.status==='funding'),closed:PR.filter(p=>p.status==='closed'&&(!p.live||p.ready)),launched:PR.filter(p=>p.status==='launched').sort((a,b)=>b.launchedAt-a.launchedAt),failed:PR.filter(p=>p.status==='failed'&&(!p.live||p.refundOpen&&tot(p)>0)),proposed:PR.filter(p=>p.status==='proposed')};
- const lab={funding:'Funding now',closed:'Ready to launch',launched:'Launched',failed:'Refunds open',proposed:'Needs vault'};const g=groups[S.ltab]||[];
+ const lab={funding:'Funding now',closed:'Ready to launch',launched:'Launched',failed:'Refunds open',proposed:'My drafts'};const g=groups[S.ltab]||[];
  return`<div class="wrap"><section class="lh"><div>
  <h1>Fund a market before it opens.</h1>
  <p>Pencils Launch turns a question into a funded prediction market on Solana. Set the depth it needs, let backers pool USDC, and open it on Predict's pm-AMM once it's ready.</p>
@@ -946,7 +946,7 @@ function vNew(){if(!S.draft)S.draft=blankDraft();const d=S.draft,st=S.wstep;cons
   <div><dt>Question</dt><dd style="font-family:var(--serif);font-size:21px;line-height:1.2">${esc(d.q)}</dd></div><div><dt>Resolves YES if</dt><dd>${esc(d.yes)}</dd></div><div><dt>Resolves NO if</dt><dd>${esc(d.no)}</dd></div>
   <div><dt>Source</dt><dd>${esc(d.src)}</dd></div><div><dt>Deadline</dt><dd>${d.dl?dstr(ymd(d.dl)):''}</dd></div><div><dt>Resolver</dt><dd>${esc(d.resolver)}</dd></div>
   <div><dt>Depth target</dt><dd>${d.order} USDC buy moves at most ${d.move} pts from ${d.p0}%</dd></div><div><dt>Funding target</dt><dd><b>${usdc(tg)}</b></dd></div><div><dt>Funding window</dt><dd>${fundingWindowLabel(Math.round(d.win*24))} after the vault is created</dd></div></dl>
-  <p class="note">Publishing creates the permanent proposal page. Next you'll create its Predict vault with your wallet, which locks these rules and opens funding.</p>
+  <p class="note">Save the proposal privately in this browser. Creating its Predict vault locks the rules and publishes the proposal for funding.</p>
   <div class="wnav"><button class="btn line" data-wstep="2">Back</button><button class="btn dark lg" data-act="publish">${S.wallet?'Publish proposal':'Connect wallet to publish'}</button></div></div>`}
  return`<div class="wrap"><div class="ph"><h1>New proposal</h1><p>Write it in pencil. It gets inked when backers fund it and it launches.</p></div>
  <div class="wsteps">${stepBtn(1,'Question and rules')}${stepBtn(2,'Liquidity target')}${stepBtn(3,'Review')}</div>
