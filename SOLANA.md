@@ -39,6 +39,7 @@ All paths are relative to `https://pencils.buzz/launch`.
 | `GET /api/v1/proposals?readiness=1` | Published proposals and on-chain vault state |
 | `GET /api/v1/proposals/:id` | Question, rules, evidence URL, depth settings, and linked vault |
 | `GET /api/v1/proposals/:id/readiness` | Funding status, depth check, market address, trading status, and resolution authority |
+| `GET /api/v1/proposals/:id/evidence` | Candle status and observed close for supported Coinbase Exchange evidence links |
 | `GET /api/v1/depth?orderUsdc=3&maxMovePoints=5&openingYesPercent=50` | An estimate of the liquidity needed for an opening trade |
 
 Proposals join the public feed after a Predict vault has been confirmed and linked. The vault's on-chain minimum and the app's depth target are separate readiness checks.

@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { estimateLaunchDepth, fundingWindowMinutes, vaultTradingSeconds } from "./depth.mjs";
+import { readPriceEvidence } from "./evidence.mjs";
 import { checkVault, draftHasVault, listLaunchedMarkets, prepareFundingAction, prepareResolution, prepareTrade, prepareVault, prepareWinningsClaim, readPortfolio, readProposalStates, verifyProposalVault } from "./predict.mjs";
 
 const db = new DatabaseSync(process.env.LAUNCH_DB || "launch.sqlite");
@@ -263,6 +264,12 @@ createServer(async (req, res) => {
     return json(res, 200, withDepth(row));
   }
   const readiness = path.match(/^\/api\/v1\/proposals\/([a-f0-9-]+)\/readiness$/);
+  const evidence = path.match(/^\/api\/v1\/proposals\/([a-f0-9-]+)\/evidence$/);
+  if (req.method === "GET" && evidence) {
+    const row = get.get(evidence[1]);
+    if (!row || !getWallet.get(row.id)?.vault) return json(res, 404, { error: "Proposal not found" });
+    return json(res, 200, await readPriceEvidence(row.source));
+  }
   const resolution = path.match(/^\/api\/v1\/proposals\/([a-f0-9-]+)\/(resolution|winnings)$/);
   if (req.method === "POST" && resolution) {
     const row = get.get(resolution[1]);

@@ -408,6 +408,38 @@
   let resolutionPending = false;
   let resolutionSignature;
 
+  function showMarketEvidence() {
+    const note = document.querySelector("[data-market-evidence]");
+    const evidence = directMarket?.evidence;
+    if (!note || !evidence) return;
+    const ends = marketTimeLabel(evidence.candleEndsAt);
+    const messages = {
+      scheduled: `Coinbase ${evidence.product} candle closes ${ends}. Evidence will appear after the candle closes.`,
+      pending: `Coinbase has not published the specified ${evidence.product} candle yet.`,
+      unavailable: "Coinbase evidence is temporarily unavailable. Pencils will retry.",
+      observed: `Coinbase ${evidence.product} candle close: ${Number(evidence.priceUsd).toLocaleString(undefined, {
+        style: "currency", currency: "USD", maximumFractionDigits: 8,
+      })}. Candle ended ${ends}.`,
+    };
+    note.hidden = false;
+    note.textContent = messages[evidence.status];
+  }
+
+  async function loadMarketEvidence(market) {
+    if (!market || market.evidenceLoading || market.evidenceNext > Date.now()) return;
+    market.evidenceLoading = true;
+    try {
+      market.evidence = await read(api + "/" + encodeURIComponent(market.proposal.id) + "/evidence");
+      market.evidenceNext = market.evidence?.status === "scheduled"
+        ? market.evidence.candleEndsAt : market.evidence ? Date.now() + 60_000 : Infinity;
+      if (directMarket === market) showMarketEvidence();
+    } catch {
+      market.evidenceNext = Date.now() + 60_000;
+    } finally {
+      market.evidenceLoading = false;
+    }
+  }
+
   function updateResolutionPanel() {
     const panel = document.querySelector("#market-resolution");
     if (!panel || !directMarket) return;
@@ -445,6 +477,7 @@
           <div class="rules"><div class="rule y"><b>Resolves YES if</b><p>${esc(proposal.yes)}</p></div><div class="rule n"><b>Resolves NO if</b><p>${esc(proposal.no)}</p></div></div>
           ${proposal.notes ? `<h4>Additional rules or disclaimer</h4><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(proposal.notes)}</p>` : ""}
           <dl class="kv rmeta"><div><dt>Source</dt><dd><a href="${esc(proposal.src)}">View evidence source</a></dd></div><div><dt>Named resolver</dt><dd>${esc(proposal.resolver)}</dd></div></dl>
+          <p class="note" data-market-evidence role="status" hidden></p>
         </section>
         <section class="blk"><h3>Launch record</h3><dl class="kv rmeta"><div><dt>Confirmed market</dt><dd style="overflow-wrap:anywhere"><a class="mono" href="${esc(explorer)}">${esc(state.market)}</a></dd></div><div><dt>Proposal</dt><dd><a href="${prefix}/proposals/${encodeURIComponent(proposal.id)}">View on Pencils Launch</a></dd></div></dl></section>
         <section class="blk" id="market-resolution"><h3>Market resolution</h3>
@@ -615,6 +648,7 @@
     pollVault = null;
     renderHandoff();
     updateWalletLabel();
+    if (isDirectMarket()) showMarketEvidence();
     if (!CUR.startsWith("p-")) return;
     const proposal = P(CUR.slice(2));
     const wrapper = document.querySelector("#app .wrap") || document.querySelector(".wrap");
@@ -686,6 +720,7 @@
       directMarketError = error.message;
     }
     if (isDirectMarket()) rerender();
+    if (isDirectMarket()) loadMarketEvidence(directMarket);
   }
 
   const tradeQuotes = new WeakMap();
@@ -891,6 +926,7 @@
     }
   });
   setInterval(() => {
+    if (!document.hidden && isDirectMarket()) loadMarketEvidence(directMarket);
     if (!document.hidden && pollVault && CUR.startsWith("p-")) pollVault().catch(() => {});
     if (!document.hidden && ["launch", "markets", "funding"].includes(CUR)) refresh().catch(() => {});
     if (!document.hidden && (CUR === "markets" || CUR === "funding")) refreshMarkets();
