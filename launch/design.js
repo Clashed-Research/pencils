@@ -294,7 +294,19 @@
           <dl class="kv rmeta"><div><dt>Source</dt><dd><a href="${esc(proposal.src)}">View evidence source</a></dd></div><div><dt>Named resolver</dt><dd>${esc(proposal.resolver)}</dd></div></dl>
         </section>
         <section class="blk"><h3>Launch record</h3><dl class="kv rmeta"><div><dt>Confirmed market</dt><dd style="overflow-wrap:anywhere"><a class="mono" href="${esc(explorer)}">${esc(state.market)}</a></dd></div><div><dt>Proposal</dt><dd><a href="${prefix}/proposals/${encodeURIComponent(proposal.id)}">View on Pencils Launch</a></dd></div></dl></section>
-      </div><aside><section class="tp"><h3>Market on Predict</h3><p>Confirmed on Solana devnet. Trades use test funds.</p>${trade ? `<a class="btn dark" href="${esc(trade)}">Open on Predict devnet</a>` : ""}</section></aside></div>
+      </div><aside><section class="tp">
+        <h3>Trade on Pencils.buzz</h3>
+        <p>Powered by Predict on Solana devnet. Trades use test funds.</p>
+        ${state.tradeEndsAt ? `<p>Trading closes <time datetime="${new Date(state.tradeEndsAt * 1000).toISOString()}">${esc(new Date(state.tradeEndsAt * 1000).toLocaleString([], { timeZoneName: "short" }))}</time></p>` : ""}
+        ${state.tradeStatus === "open" ? `<form id="buzz-trade" class="live-actions">
+          <label>Action<select name="mode"><option value="buy">Buy</option><option value="sell">Sell</option></select></label>
+          <label>Outcome<select name="side"><option value="yes">YES</option><option value="no">NO</option></select></label>
+          <label class="field">Amount <span data-trade-unit>in mUSDC</span><input id="buzz-amount" name="amount" inputmode="decimal" required></label>
+          <button class="btn dark" type="submit">Review trade</button>
+          <p role="status" data-trade-message></p>
+        </form>` : `<p>${state.tradeStatus === "resolved" ? "This market is resolved." : "Trading is closed for this market."}</p>`}
+        ${trade ? `<a href="${esc(trade)}">View on Predict devnet</a>` : ""}
+      </section></aside></div>
     </div>`;
   }
 
@@ -381,6 +393,62 @@
     }
     if (isDirectMarket()) rerender();
   }
+
+  const tradeQuotes = new WeakMap();
+  const tradeAmount = (raw) => (Number(raw) / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: 6 });
+
+  document.addEventListener("input", ({ target }) => {
+    const form = target.closest("#buzz-trade");
+    if (!form) return;
+    tradeQuotes.delete(form);
+    form.querySelector("[data-trade-unit]").textContent = form.elements.mode.value === "buy"
+      ? "in mUSDC" : "in " + form.elements.side.value.toUpperCase() + " shares";
+    form.querySelector("button").textContent = "Review trade";
+    form.querySelector("[data-trade-message]").textContent = "";
+  });
+
+  document.addEventListener("submit", async (event) => {
+    const form = event.target;
+    if (form.id !== "buzz-trade") return;
+    event.preventDefault();
+    const button = form.querySelector("button");
+    if (button.disabled) return;
+    const message = form.querySelector("[data-trade-message]");
+    const request = Object.fromEntries(new FormData(form));
+    const fields = form.querySelectorAll("input, select, button");
+    fields.forEach((field) => { field.disabled = true; });
+    try {
+      const session = await connectLiveWallet();
+      const prior = tradeQuotes.get(form);
+      if (prior?.address === session.address && Date.now() < prior.expires) {
+        tradeQuotes.delete(form);
+        button.textContent = "Review trade";
+        message.textContent = "Approve in your wallet and wait for devnet confirmation.";
+        const signature = await signDevnet(session, prior.prepared);
+        const link = document.createElement("a");
+        link.href = "https://explorer.solana.com/tx/" + encodeURIComponent(signature) + "?cluster=devnet";
+        link.textContent = "View confirmed trade";
+        message.replaceChildren(link);
+      } else {
+        button.textContent = "Review trade";
+        message.textContent = "Getting an on-chain quote…";
+        const prepared = await read(api + "/" + encodeURIComponent(directMarket.proposal.id) + "/trade", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...request, wallet: session.address }),
+        });
+        tradeQuotes.set(form, { address: session.address, expires: Date.now() + 20_000, prepared });
+        const unit = request.mode === "sell" ? "mUSDC" : request.side.toUpperCase() + " shares";
+        message.textContent = `Estimated ${tradeAmount(prepared.quoted)} ${unit}. Minimum ${tradeAmount(prepared.minimum)} ${unit} after 1% slippage tolerance.`;
+        button.textContent = "Sign trade";
+      }
+    } catch (error) {
+      tradeQuotes.delete(form);
+      message.textContent = error.message;
+      button.textContent = "Review trade";
+    } finally {
+      fields.forEach((field) => { field.disabled = false; });
+    }
+  });
 
   async function refreshMarkets() {
     try {

@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 import { assessVaultDepth } from "./depth.mjs";
 
 const require = createRequire(import.meta.url);
-const { PmAmmClient } = require("@pm-amm/sdk");
-const { ComputeBudgetProgram, Connection, PublicKey, Transaction } = require("@solana/web3.js");
-const { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } = require("@solana/spl-token");
+const { PmAmmClient, PROTOCOL_DAO } = require("@pm-amm/sdk");
+const { ComputeBudgetProgram, Connection, PublicKey, Transaction, VersionedTransaction } = require("@solana/web3.js");
+const { AccountLayout, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } = require("@solana/spl-token");
 const program = new PublicKey("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y");
 const connection = new Connection("https://api.devnet.solana.com", {
   commitment: "confirmed", disableRetryOnRateLimit: true,
@@ -47,9 +47,16 @@ export async function prepareVault(proposal, wallet) {
     }
     return { vault: address.toBase58(), transaction: null };
   }
+  const fundingSeconds = (proposal.depth.fundingHours ?? 24) * 3600;
+  const deadline = /^Deadline: (\d{4}-\d{2}-\d{2})\r?$/m.exec(proposal.rules)?.[1];
+  const end = deadline ? Date.parse(deadline + "T23:59:59Z") / 1000 : null;
+  const marketDurationSecs = end === null ? 86_400 : Math.floor(end - Date.now() / 1000) - fundingSeconds;
+  if (!Number.isSafeInteger(marketDurationSecs) || marketDurationSecs < 300) {
+    throw Object.assign(new Error("The resolution deadline must leave at least five minutes of trading after funding closes"), { status: 400 });
+  }
   const instruction = await client.ix.initializeVault({
-    authority, vaultId: id, name: proposal.question, commitDurationSecs: (proposal.depth.fundingHours ?? 24) * 3600,
-    marketDurationSecs: 3600, minTotal: proposal.depth.targetUsdc * 1_000_000,
+    authority, vaultId: id, name: proposal.question, commitDurationSecs: fundingSeconds,
+    marketDurationSecs, minTotal: proposal.depth.targetUsdc * 1_000_000,
   });
   const { blockhash } = await connection.getLatestBlockhash();
   const transaction = new Transaction({ feePayer: authority, recentBlockhash: blockhash })
@@ -95,7 +102,76 @@ export async function checkVault(proposal, address) {
   return {
     network: "devnet", vault: vaultAddress.toBase58(), ...state,
     marketId: market?.marketId.toString() ?? null,
+    tradeEndsAt: market ? Number(market.endTs.toString()) : null,
+    tradeStatus: market ? market.resolved ? "resolved" : chainTime >= Number(market.endTs.toString()) ? "closed" : "open" : null,
   };
+}
+
+export async function prepareTrade(proposal, { wallet, side, mode, amount }) {
+  if (!["yes", "no"].includes(side) || !["buy", "sell"].includes(mode) ||
+      typeof amount !== "string" || !/^\d{1,6}(\.\d{1,6})?$/.test(amount)) {
+    throw Object.assign(new Error("Choose a trade and enter an amount with up to six decimal places"), { status: 400 });
+  }
+  const [whole, fraction = ""] = amount.split(".");
+  const amountIn = BigInt(whole) * 1_000_000n + BigInt(fraction.padEnd(6, "0"));
+  if (!amountIn) throw Object.assign(new Error("Enter a positive amount"), { status: 400 });
+  const signer = parseAddress(wallet);
+  const state = await checkVault(proposal, proposal.vault);
+  if (state.tradeStatus !== "open") throw Object.assign(new Error("This market is closed for trading"), { status: 409 });
+  const market = parseAddress(state.market);
+  const { client, mint } = predictClient();
+  const marketAccount = await client.fetchMarket(market);
+  const yesMint = client.yesMint(market);
+  const noMint = client.noMint(market);
+  const token = side === "yes" ? yesMint : noMint;
+  const buy = mode === "buy";
+  const outcome = side === "yes" ? "Yes" : "No";
+  const direction = buy ? "usdcTo" + outcome : side + "ToUsdc";
+  const inputAccount = getAssociatedTokenAddressSync(buy ? mint : token, signer);
+  const outputMint = buy ? token : mint;
+  const outputAccount = getAssociatedTokenAddressSync(outputMint, signer);
+  const { context, value: input } = await connection.getAccountInfoAndContext(inputAccount);
+  const tokenAmount = (data) => data ? AccountLayout.decode(data).amount : 0n;
+  if (tokenAmount(input?.data) < amountIn) {
+    throw Object.assign(new Error(buy ? "Insufficient devnet mUSDC" : "Insufficient " + side.toUpperCase() + " shares"), { status: 422 });
+  }
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash({ minContextSlot: context.slot });
+  const ensureAta = (owner, tokenMint) => createAssociatedTokenAccountIdempotentInstruction(
+    signer, getAssociatedTokenAddressSync(tokenMint, owner, true), owner, tokenMint,
+  );
+  const accounts = [ensureAta(signer, outputMint), ensureAta(signer, side === "yes" ? noMint : yesMint),
+    ensureAta(PROTOCOL_DAO, mint)];
+  if (!marketAccount.authority.equals(signer)) accounts.push(ensureAta(marketAccount.authority, mint));
+  const build = async (minOutput) => new Transaction({ feePayer: signer, recentBlockhash: blockhash }).add(
+    ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }),
+    ...accounts,
+    await client.ix.swap({ signer, market, direction, amountIn, minOutput, creatorAuthority: marketAccount.authority }),
+  );
+  const preview = new VersionedTransaction((await build(0n)).compileMessage());
+  const simulation = await connection.simulateTransaction(preview, {
+    sigVerify: false, commitment: "confirmed", minContextSlot: context.slot,
+    innerInstructions: true,
+  });
+  if (simulation.value.err || !simulation.value.innerInstructions) {
+    throw Object.assign(new Error("Predict could not quote this trade. Check your devnet SOL balance and try a smaller amount."), { status: 422 });
+  }
+  const outputAddress = outputAccount.toBase58();
+  let quoted = 0n;
+  for (const group of simulation.value.innerInstructions) {
+    for (const ix of group.instructions) {
+      if (ix.program !== "spl-token") continue;
+      const { type, info } = ix.parsed;
+      if (["mintTo", "mintToChecked"].includes(type) && info.account === outputAddress ||
+          ["transfer", "transferChecked"].includes(type) && info.destination === outputAddress) {
+        quoted += BigInt(info.amount ?? info.tokenAmount.amount);
+      }
+    }
+  }
+  const minimum = quoted * 99n / 100n;
+  if (minimum <= 0n) throw Object.assign(new Error("The amount is too small to trade"), { status: 422 });
+  const transaction = await build(minimum);
+  return { blockhash, lastValidBlockHeight, quoted: quoted.toString(), minimum: minimum.toString(),
+    transaction: transaction.serialize({ requireAllSignatures: false }).toString("base64") };
 }
 
 export async function listLaunchedMarkets(proposals) {

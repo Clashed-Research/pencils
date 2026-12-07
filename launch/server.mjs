@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { estimateLaunchDepth } from "./depth.mjs";
-import { checkVault, listLaunchedMarkets, prepareFundingAction, prepareVault, verifyProposalVault } from "./predict.mjs";
+import { checkVault, listLaunchedMarkets, prepareFundingAction, prepareTrade, prepareVault, verifyProposalVault } from "./predict.mjs";
 
 const db = new DatabaseSync(process.env.LAUNCH_DB || "launch.sqlite");
 db.exec(`CREATE TABLE IF NOT EXISTS proposals (
@@ -168,6 +168,25 @@ createServer(async (req, res) => {
       : json(res, 404, { error: "Proposal not found" });
   }
   const readiness = path.match(/^\/api\/v1\/proposals\/([a-f0-9-]+)\/readiness$/);
+  const trade = path.match(/^\/api\/v1\/proposals\/([a-f0-9-]+)\/trade$/);
+  if (req.method === "POST" && trade) {
+    const row = get.get(trade[1]);
+    if (!row) return json(res, 404, { error: "Proposal not found" });
+    const proposal = withDepth(row);
+    if (!proposal.depth || !proposal.vault) return json(res, 409, { error: "This proposal has no launched market" });
+    let body;
+    try {
+      body = await readJson(req);
+      if (typeof body?.wallet !== "string") throw new Error("Connect a Solana wallet");
+    } catch (error) {
+      return json(res, 400, { error: error.message });
+    }
+    try {
+      return json(res, 200, await prepareTrade(proposal, body));
+    } catch (error) {
+      return json(res, error.status || 502, { error: error.status ? error.message : "Unable to quote this trade on Solana devnet" });
+    }
+  }
   const funding = path.match(/^\/api\/v1\/proposals\/([a-f0-9-]+)\/funding$/);
   if (req.method === "POST" && funding) {
     const row = get.get(funding[1]);
