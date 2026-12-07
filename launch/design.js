@@ -60,7 +60,7 @@
       button.classList.toggle("off", !connectedWallet);
     });
     const publishButton = document.querySelector("[data-act='publish']");
-    if (publishButton) publishButton.textContent = "Save private proposal";
+    if (publishButton) publishButton.textContent = S.draftId ? "Save draft changes" : "Save private proposal";
     updateResolutionPanel();
   }
   function walletOptions() {
@@ -241,7 +241,7 @@
         buttons.forEach((control) => { control.disabled = true; });
         try { await perform(); } catch (error) {
           status.textContent = /InvalidMarketDuration|0x1793/.test(error.message)
-            ? "Predict requires 5 minutes to 30 days of trading after funding closes. Edit the draft deadline and try again."
+            ? "Predict requires 5 minutes to 30 days of trading after funding closes. Edit the draft and try again."
             : error.message;
         }
         finally { buttons.forEach((control) => { control.disabled = false; }); }
@@ -253,25 +253,7 @@
         + " after the vault is created to commit. This proposal is private to this browser until the vault is confirmed.";
       if (creatorToken(proposal.id)) {
         action("Create vault with wallet", () => createLiveVault(proposal.id));
-        if (proposal.dl) {
-          const editor = document.createElement("details");
-          editor.innerHTML = '<summary>Edit resolution deadline</summary><label class="field">Resolution deadline (UTC)<input type="datetime-local"></label>' +
-            '<p class="note">Allow 5 minutes to 30 days of trading after funding. Check that the YES and NO rules agree with the new deadline.</p>';
-          const input = editor.querySelector("input");
-          input.value = proposal.dl.includes("T") ? proposal.dl.slice(0, 16) : proposal.dl + "T23:59";
-          actions.append(editor);
-          action("Save deadline", async () => {
-            if (!input.value) throw new Error("Enter a UTC date and time");
-            const row = await read(api + "/" + encodeURIComponent(proposal.id), {
-              method: "PATCH", headers: { "Content-Type": "application/json", Authorization: "Bearer " + creatorToken(proposal.id) },
-              body: JSON.stringify({ deadline: input.value.slice(0, 16) + ":00Z" }),
-            });
-            Object.assign(proposal, proposalFromRow(row));
-            rerender();
-            toast("Draft deadline updated");
-          });
-          editor.append(actions.lastElementChild);
-        }
+        action("Edit draft", () => editDraft(proposal.id));
         action("Delete draft", async () => {
           if (!window.confirm("Delete this private proposal draft?")) return;
           await read(api + "/" + encodeURIComponent(proposal.id), {
@@ -600,7 +582,7 @@
     const proposal = {
       id: row.id, q: row.question, by: creatorToken(row.id) ? "you" : "community",
       live: true,
-      topic: "Communities", order: depth.orderUsdc, move: depth.maxMovePoints,
+      topic: TOPICS.includes(depth.topic) ? depth.topic : "Communities", order: depth.orderUsdc, move: depth.maxMovePoints,
       p0: depth.openingYesPercent / 100, status: "proposed", commits: [], targetUsdc: depth.targetUsdc,
       fundingMinutes: depth.fundingMinutes ?? (depth.fundingHours ?? 24) * 60,
       ends: 0, created: Date.parse(row.created_at), vault: row.vault,
@@ -768,30 +750,59 @@
     const draft = S.draft;
     if (!draft || !qchecks(draft).every(([, valid]) => valid)) throw new Error("Finish the question and rules first");
     const notes = draft.notes?.trim();
-    const row = await read(api, {
-      method: "POST", headers: { "Content-Type": "application/json" },
+    const id = S.draftId;
+    const headers = { "Content-Type": "application/json" };
+    if (id) headers.Authorization = "Bearer " + creatorToken(id);
+    const row = await read(id ? api + "/" + encodeURIComponent(id) : api, {
+      method: id ? "PATCH" : "POST", headers,
       body: JSON.stringify({
         question: draft.q,
         rules: `YES: ${draft.yes}\nNO: ${draft.no}\nDeadline: ${draft.dl}:00Z\nResolver: ${draft.resolver}` +
           (notes ? "\nAdditional rules or disclaimer: " + notes : ""),
         source: draft.src, orderUsdc: draft.order, maxMovePoints: draft.move, openingYesPercent: draft.p0,
-        fundingMinutes: Math.round((draft.win ?? 1) * 1440),
+        fundingMinutes: Math.round((draft.win ?? 1) * 1440), topic: draft.topic,
       }),
     });
-    localStorage.setItem("launch-owner:" + row.id, row.creatorToken);
+    if (row.creatorToken) localStorage.setItem("launch-owner:" + row.id, row.creatorToken);
+    PR = PR.filter((proposal) => proposal.id !== row.id);
     PR.unshift(proposalFromRow(row));
     S.draft = null;
+    S.draftId = null;
     S.wstep = 1;
     go("p-" + row.id);
-    toast("Private proposal saved");
+    toast(id ? "Draft changes saved" : "Private proposal saved");
+  }
+
+  async function editDraft(id) {
+    if (!creatorToken(id)) throw new Error("Open this draft in the browser that saved it");
+    const proposal = proposalFromRow(await readProposal(id));
+    if (proposal.vault) throw new Error("This proposal is locked because its vault has been created");
+    S.draftId = id;
+    S.draft = {
+      q: proposal.q, yes: proposal.yes, no: proposal.no, src: proposal.src, resolver: proposal.resolver,
+      dl: proposal.dl.length === 10 ? proposal.dl + "T23:59" : proposal.dl.slice(0, 16),
+      notes: proposal.notes, topic: proposal.topic, order: proposal.order, move: proposal.move,
+      p0: Math.round(proposal.p0 * 100), win: proposal.fundingMinutes / 1440,
+    };
+    S.wstep = 1;
+    go("launch-new");
   }
 
   let publishing = false;
   document.addEventListener("click", async (event) => {
     if (event.target.closest('a[href="#launch-new"]')) {
       S.draft = null;
+      S.draftId = null;
       S.wstep = 1;
       if (CUR === "launch-new") rerender();
+    }
+    const edit = event.target.closest("[data-edit-draft]");
+    if (edit) {
+      edit.disabled = true;
+      try { await editDraft(edit.dataset.editDraft); }
+      catch (error) { toast(error.message); }
+      finally { edit.disabled = false; }
+      return;
     }
     const button = event.target.closest("[data-act],[data-connect],[data-trade]");
     if (!button) return;

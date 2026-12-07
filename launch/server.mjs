@@ -29,8 +29,9 @@ const linkVault = db.prepare("UPDATE proposal_wallet SET vault = ? WHERE proposa
 const deleteDraftWallet = db.prepare("DELETE FROM proposal_wallet WHERE proposal_id = ? AND vault IS NULL");
 const deleteDraftDepth = db.prepare("DELETE FROM proposal_depth WHERE proposal_id = ?");
 const deleteDraft = db.prepare("DELETE FROM proposals WHERE id = ?");
-const updateDraftRules = db.prepare(`UPDATE proposals SET rules = ? WHERE id = ? AND rules = ?
+const updateDraft = db.prepare(`UPDATE proposals SET question = ?, rules = ?, source = ? WHERE id = ?
   AND EXISTS (SELECT 1 FROM proposal_wallet WHERE proposal_id = proposals.id AND vault IS NULL)`);
+const updateDraftDepth = db.prepare("UPDATE proposal_depth SET estimate = ? WHERE proposal_id = ?");
 const linkedProposals = db.prepare(`SELECT p.id, p.question, w.vault
   FROM proposals p JOIN proposal_wallet w ON p.id = w.proposal_id
   WHERE w.vault IS NOT NULL ORDER BY p.created_at DESC LIMIT 100`);
@@ -80,8 +81,7 @@ async function readJson(req) {
   return JSON.parse(Buffer.concat(chunks));
 }
 
-async function readProposal(req) {
-  const input = await readJson(req);
+function proposalFields(input) {
   const question = String(input.question ?? "").trim();
   const rules = String(input.rules ?? "").trim();
   const source = new URL(input.source);
@@ -92,10 +92,9 @@ async function readProposal(req) {
   }
   const fundingMinutes = fundingWindowMinutes(input);
   vaultTradingSeconds(rules, fundingMinutes);
-  return {
-    fields: [randomUUID(), question, rules, source.href, new Date().toISOString()],
-    depth: { ...estimateLaunchDepth(input), fundingMinutes, fundingHours: fundingMinutes / 60 },
-  };
+  const topic = typeof input.topic === "string" ? input.topic.trim().slice(0, 40) : "Communities";
+  return { fields: [question, rules, source.href],
+    depth: { ...estimateLaunchDepth(input), fundingMinutes, fundingHours: fundingMinutes / 60, topic } };
 }
 
 createServer(async (req, res) => {
@@ -140,23 +139,24 @@ createServer(async (req, res) => {
     if (req.method === "POST") {
       let proposal;
       try {
-        proposal = await readProposal(req);
+        proposal = proposalFields(await readJson(req));
       } catch (error) {
         return json(res, 400, { error: error.message });
       }
       const { fields, depth } = proposal;
+      const id = randomUUID();
       const creatorToken = randomBytes(32).toString("hex");
       db.exec("BEGIN");
       try {
-        insert.run(...fields);
-        insertDepth.run(fields[0], JSON.stringify(depth));
-        insertWallet.run(fields[0], tokenHash(creatorToken));
+        insert.run(id, ...fields, new Date().toISOString());
+        insertDepth.run(id, JSON.stringify(depth));
+        insertWallet.run(id, tokenHash(creatorToken));
         db.exec("COMMIT");
       } catch {
         db.exec("ROLLBACK");
         return json(res, 500, { error: "Could not save the proposal" });
       }
-      return json(res, 201, { ...withDepth(get.get(fields[0])), creatorToken });
+      return json(res, 201, { ...withDepth(get.get(id)), creatorToken });
     }
   }
   const walletAction = path.match(/^\/api\/v1\/proposals\/([a-f0-9-]+)\/vault\/(prepare|link)$/);
@@ -191,27 +191,47 @@ createServer(async (req, res) => {
     const owner = getWallet.get(id);
     const row = get.get(id);
     if (!row || !ownsProposal(req, owner)) return json(res, 404, { error: "Proposal not found" });
-    if (owner.vault) return json(res, 409, { error: "The resolution deadline is locked once the vault is created" });
+    if (owner.vault) return json(res, 409, { error: "This proposal is locked because its vault has been created" });
     const proposal = withDepth(row);
+    const originalEstimate = getDepth.get(id)?.estimate;
+    if (!originalEstimate) return json(res, 409, { error: "This proposal has no saved depth settings" });
     const ruleLine = /^Deadline: [^\r\n]+\r?$/m;
-    let rules;
+    let update;
     try {
-      const { deadline } = await readJson(req);
-      if (typeof deadline !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(deadline)) {
-        throw new Error("Enter a valid UTC deadline");
+      const input = await readJson(req);
+      if (input.deadline !== undefined && input.question === undefined) {
+        const { deadline } = input;
+        if (typeof deadline !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(deadline) || !ruleLine.test(row.rules)) {
+          throw new Error("Enter a valid UTC deadline for this draft");
+        }
+        const rules = row.rules.replace(ruleLine, "Deadline: " + deadline);
+        vaultTradingSeconds(rules, fundingWindowMinutes(proposal.depth));
+        update = { fields: [row.question, rules, row.source], depth: proposal.depth };
+      } else {
+        update = proposalFields(input);
       }
-      if (!ruleLine.test(row.rules)) throw new Error("This draft does not have a structured deadline to edit");
-      rules = row.rules.replace(ruleLine, "Deadline: " + deadline);
-      vaultTradingSeconds(rules, fundingWindowMinutes(proposal.depth));
     } catch (error) {
       return json(res, 400, { error: error.message });
     }
     try {
-      if (await draftHasVault(proposal)) return json(res, 409, { error: "The resolution deadline is locked because the vault exists on-chain" });
-      if (!updateDraftRules.run(rules, id, row.rules).changes) return json(res, 409, { error: "The proposal changed. Reload the draft and try again." });
-      return json(res, 200, withDepth(get.get(id)));
+      if (await draftHasVault(proposal)) return json(res, 409, { error: "This proposal is locked because its vault exists on-chain" });
     } catch {
       return json(res, 502, { error: "Unable to verify the draft vault on Solana devnet" });
+    }
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const latest = get.get(id);
+      if (!latest || latest.question !== row.question || latest.rules !== row.rules || latest.source !== row.source ||
+          getDepth.get(id)?.estimate !== originalEstimate || !updateDraft.run(...update.fields, id).changes) {
+        db.exec("ROLLBACK");
+        return json(res, 409, { error: "The proposal changed. Reload the draft and try again." });
+      }
+      updateDraftDepth.run(JSON.stringify(update.depth), id);
+      db.exec("COMMIT");
+      return json(res, 200, withDepth(get.get(id)));
+    } catch {
+      db.exec("ROLLBACK");
+      return json(res, 500, { error: "Could not save the draft changes" });
     }
   }
   if (req.method === "DELETE" && match) {

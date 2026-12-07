@@ -681,7 +681,7 @@ function draftCard(p,ctx){syncStatus(p);const t=tot(p),tg=target(p),pc=Math.min(
  <div><div class="meter"><i style="width:${pc}%"></i><b style="left:${Math.min(100,PREDICT_MIN/tg*100)}%" title="Predict minimum"></b></div>
  <div class="mrow"><span><b>${fmt(t)}</b> of ${usdc(tg)}</span><span>${p.status==='funding'?left(p.ends-Date.now()):p.status==='proposed'?'Vault not created':p.status==='closed'?'Window closed':'Window closed'}</span></div></div>
  ${t>0?`<div><div class="split"><i class="y" style="width:${y/t*100}%"></i><i class="n" style="width:${100-y/t*100}%"></i></div><div class="mrow"><span>Seed split <b>${pct(openP(p))}</b> YES</span><span>${p.commitCount??p.commits.length} commitments</span></div></div>`:''}
- <div class="cfoot"><span class="chip">${p.topic}</span><span>Target: ${p.order} USDC moves at most ${p.move} pts</span>${ctx==='buzz'?'<span class="r">On Pencils Launch</span>':''}</div></article>`}
+ <div class="cfoot"><span class="chip">${p.topic}</span><span>Target: ${p.order} USDC moves at most ${p.move} pts</span>${ctx==='buzz'?'<span class="r">On Pencils Launch</span>':''}${p.live&&!p.vault&&p.by==='you'?`<button type="button" class="btn line sm" data-edit-draft="${p.id}">Edit draft</button>`:''}</div></article>`}
 
 /* ================= charts ================= */
 let FIGS=[];const RO=new ResizeObserver(es=>es.forEach(e=>{const f=FIGS.find(x=>x.el===e.target);if(f)f.draw()}));
@@ -974,7 +974,7 @@ function vNew(){if(!S.draft)S.draft=blankDraft();const d=S.draft,st=S.wstep;cons
   <div><dt>Depth target</dt><dd>${d.order} USDC buy moves at most ${d.move} pts from ${d.p0}%</dd></div><div><dt>Funding target</dt><dd><b>${usdc(tg)}</b></dd></div><div><dt>Funding window</dt><dd>${fundingWindowLabel(Math.round(d.win*1440))} after the vault is created</dd></div></dl>
   <p class="note">Save the proposal privately in this browser. Creating its Predict vault locks the rules and publishes the proposal for funding.</p>
   <div class="wnav"><button class="btn line" data-wstep="2">Back</button><button class="btn dark lg" data-act="publish">${S.wallet?'Publish proposal':'Connect wallet to publish'}</button></div></div>`}
- return`<div class="wrap"><div class="ph"><h1>New proposal</h1><p>Write it in pencil. It gets inked when backers fund it and it launches.</p></div>
+ return`<div class="wrap"><div class="ph"><h1>${S.draftId?'Edit draft':'New proposal'}</h1><p>Write it in pencil. It gets inked when backers fund it and it launches.</p></div>
  <div class="wsteps">${stepBtn(1,'Question and rules')}${stepBtn(2,'Liquidity target')}${stepBtn(3,'Review')}</div>
  <div class="wiz"><div>${body}</div><aside class="preview"><div class="lbl"><span>Preview of the proposal page</span><span>${S.wallet?shortA(S.wallet):'Not connected'}</span></div><div id="dprev"></div></aside></div></div>`}
 function draftPreview(){const d=S.draft;const tg=Math.floor(depthTarget(d.order,d.move,d.p0/100).V);const fake={id:'preview',q:d.q||'Your question shows up here in pencil.',by:'you',topic:d.topic,order:d.order,move:d.move,p0:d.p0/100,status:'proposed',commits:[],ends:0};
@@ -1018,7 +1018,7 @@ function route(){const h=location.hash.slice(1)||'home';const sf=surfaceOf(h);
  if(SURF&&sf!==SURF&&!RM){if(busy)return;busy=true;const c=$('#curtain');c.classList.toggle('lt',sf==='launch');$('#cw').innerHTML=sf==='launch'?LOGO_W+'<span>Pencils Launch</span>':LOGO_W+'<span>Pencils.buzz</span>';if(sf==='home')$('#cw').innerHTML=LOGO_W+'<span>Pencils</span>';
   c.classList.add('in');c.classList.remove('out');setTimeout(()=>{apply(h,sf);c.classList.remove('in');c.classList.add('out');setTimeout(()=>{c.classList.remove('out');busy=false;const now=location.hash.slice(1)||'home';if(now!==h)route()},650)},620)}
  else apply(h,sf)}
-function apply(h,sf){if(CUR==='launch-new'&&h!=='launch-new'){S.draft=null;S.wstep=1}const changedSurf=sf!==SURF;SURF=sf;document.body.dataset.surface=sf;closeSheet();
+function apply(h,sf){if(CUR==='launch-new'&&h!=='launch-new'){S.draft=null;S.draftId=null;S.wstep=1}const changedSurf=sf!==SURF;SURF=sf;document.body.dataset.surface=sf;closeSheet();
  if(sf==='home'){$('#app').hidden=true;$('#landing').hidden=false;window.scrollTo(0,0);window.landingOn&&window.landingOn();CUR=h;return}
  window.landingOff&&window.landingOff();$('#landing').hidden=true;$('#app').hidden=false;
  const doit=()=>{CUR=h;render();window.scrollTo(0,0)};
@@ -1080,7 +1080,7 @@ document.addEventListener('click',e=>{const t=e.target.closest('[data-act],[data
   case 'nobanner':S.banner=false;save();return rerender();
   case 'near':return nearSheet();
   case 'dotrade':return doTrade();
-  case 'usecalc':S.draft={...blankDraft(),order:S.calc.order,move:S.calc.move,p0:S.calc.p0};S.wstep=1;save();return go('launch-new');
+  case 'usecalc':S.draft={...blankDraft(),order:S.calc.order,move:S.calc.move,p0:S.calc.p0};S.draftId=null;S.wstep=1;save();return go('launch-new');
   case 'claim':if(!needWallet(()=>{}))return;{const m=M(id);const w=S.pos.filter(x=>x.mid===id&&x.side===m.outcome).reduce((s,x)=>s+x.shares,0);return sign(`Claim winnings on ${shortA(m.addr)}`,'This is a simulated devnet signature.','#0f9d63',()=>{S.claimed[id]=1;S.bal+=w;save();return{title:`Claimed ${usdc(w,2)}`,body:'Winning shares redeemed at 1 USDC each.'}})}
   case 'claimlp':if(!needWallet(()=>{}))return;return sign('Claim LP shares','Your commitment converts into shares of the market pool.','#17171c',()=>{S.lpClaimed[id]=1;p.touched=1;save();return{title:'LP shares claimed',body:`You own ${(myCommit(p)/tot(p)*100).toFixed(1)}% of this market's pool.`}});
   case 'refund':if(!needWallet(()=>{}))return;return sign('Refund commitment','Returns your full commitment from the vault.','#17171c',()=>{const c=myCommit(p);S.refunded[id]=1;S.bal+=c;p.touched=1;save();return{title:`Refunded ${usdc(c)}`,body:'The USDC is back in your wallet.'}});
