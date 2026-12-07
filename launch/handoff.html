@@ -770,18 +770,19 @@ function topbar(surface,tab){const W=S.wallet?`<button class="wallet" data-act="
  $('#subnav').innerHTML='';$$('.bnav [data-tab]').forEach(a=>a.classList.toggle('on',a.dataset.tab===tab))}
 
 /* ================= BUZZ: markets ================= */
-function vMarkets(preset){if(preset)S.f.status=preset;const f=S.f;const all=[...MK.map(m=>({k:m.status,o:m,c:m.created,v:m.vol,dl:ymd(m.dl),dep:m.status==='trading'?-moveAt(m.p,m.L,20):-99})),...PR.filter(p=>syncStatus(p).status!=='launched').map(p=>({k:'funding',o:p,c:p.created,v:tot(p),dl:p.ends||Infinity,dep:-98}))];
- let l=all.filter(x=>(f.status==='all'||x.k===f.status)&&(f.topic==='all'||x.o.topic===f.topic)&&(!f.creator||x.o.by===f.creator)&&(!f.q||x.o.q.toLowerCase().includes(f.q.toLowerCase())));
+function vMarkets(preset){if(preset)S.f.status=preset;const f=S.f;const all=[...MK.map(m=>({k:m.status,o:m,c:m.created,v:m.vol,dl:ymd(m.dl),dep:m.status==='trading'?-moveAt(m.p,m.L,20):-99})),...PR.filter(p=>syncStatus(p).status!=='launched').map(p=>({k:'funding',o:p,c:p.created,v:tot(p),dl:p.ends||Infinity,dep:-98,stage:p.ready?'ready':p.status==='funding'&&p.ends>Date.now()?'open':'closed'}))];
+ const stage=f.fundingStage??'open';
+ let l=all.filter(x=>(f.status==='all'||x.k===f.status)&&(preset!=='funding'||x.stage===stage)&&(f.topic==='all'||x.o.topic===f.topic)&&(!f.creator||x.o.by===f.creator)&&(!f.q||x.o.q.toLowerCase().includes(f.q.toLowerCase())));
  const sorts={trending:(a,b)=>(a.k==='resolved')-(b.k==='resolved')||b.v-a.v,newest:(a,b)=>b.c-a.c,deepest:(a,b)=>b.dep-a.dep,ending:(a,b)=>a.dl-b.dl};l.sort(sorts[f.sort]);
  const cnt=k=>all.filter(x=>k==='all'||x.k===k).length;
  return`<div class="wrap">
  ${S.banner?`<div class="banner"><span><b>Pencils is now on Solana.</b> Markets and balances from the NEAR version stay on NEAR and don't move over automatically. <button class="u" data-act="near">See what happens to them</button></span><button class="x" data-act="nobanner" aria-label="Dismiss">×</button></div>`:''}
- <div class="fbar"><div class="frow">${preset==='funding'?'':`<div class="pills">${[['all','All'],['trading','Trading'],['resolved','Resolved']].map(([k,lb])=>`<button class="pill ${f.status===k?'on':''}" data-fstatus="${k}">${lb}<span class="n">${cnt(k)}</span></button>`).join('')}</div>`}
+ <div class="fbar"><div class="frow">${preset==='funding'?`<div class="pills" aria-label="Funding status">${[['open','Open funding'],['ready','Ready to launch'],['closed','Closed & expired']].map(([key,label])=>`<button class="pill ${stage===key?'on':''}" data-funding-stage="${key}" aria-pressed="${stage===key}">${label}<span class="n">${all.filter(row=>row.stage===key).length}</span></button>`).join('')}</div>`:`<div class="pills">${[['all','All'],['trading','Trading'],['resolved','Resolved']].map(([k,lb])=>`<button class="pill ${f.status===k?'on':''}" data-fstatus="${k}">${lb}<span class="n">${cnt(k)}</span></button>`).join('')}</div>`}
  <label class="search"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#6b6b76" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/></svg><input id="fq" type="search" placeholder="${preset==='funding'?'Search proposals':'Search markets'}" value="${esc(f.q)}" autocomplete="off"></label></div>
  <div class="frow"><div class="pills">${['all',...TOPICS].map(t=>`<button class="pill ${f.topic===t?'on':''}" data-ftopic="${t}">${t==='all'?'All topics':t}</button>`).join('')}</div>
  <select id="fsort" aria-label="Sort" style="height:36px;border:1px solid var(--line);border-radius:10px;padding:0 10px;background:#fff;font-size:14px">${[['trending','Most traded'],['newest','Newest'],['deepest','Deepest'],['ending','Ending soon']].map(([k,lb])=>`<option value="${k}" ${f.sort===k?'selected':''}>${lb}</option>`).join('')}</select></div>
  </div>
- <div class="cgrid">${l.length?l.map(x=>x.k==='funding'?draftCard(x.o,'buzz'):marketCard(x.o)).join(''):`<div class="empty" style="grid-column:1/-1"><h3>No ${preset==='funding'?'proposals':'markets'} match</h3><a class="btn dark" href="#launch-new">Create market</a></div>`}</div>
+ <div class="cgrid">${l.length?l.map(x=>x.k==='funding'?draftCard(x.o,'buzz'):marketCard(x.o)).join(''):`<div class="empty" style="grid-column:1/-1"><h3>${preset==='funding'?{open:'No proposals accepting liquidity',ready:'No proposals ready to launch',closed:'No closed or expired proposals'}[stage]:'No markets match'}</h3><a class="btn dark" href="#launch-new">Create market</a></div>`}</div>
  <p class="note">Sample markets, creators and numbers for the devnet preview.</p></div>`}
 
 /* ================= BUZZ: market ================= */
@@ -1052,12 +1053,13 @@ setInterval(()=>{PR.forEach(p=>{const was=p.status;syncStatus(p);if(was!==p.stat
 
 /* ================= events ================= */
 function scrollKey(k){window.scrollTo({top:k*innerHeight,behavior:RM?'auto':'smooth'})}
-document.addEventListener('click',e=>{const t=e.target.closest('[data-act],[data-go],[data-trade],[data-fstatus],[data-ftopic],[data-fcreator],[data-range],[data-tside],[data-tmode],[data-tamt],[data-connect],[data-ptab],[data-ltab],[data-copy],[data-camt],[data-cside],[data-wstep],[data-win],[data-api]');if(!t)return;const d=t.dataset;
+document.addEventListener('click',e=>{const t=e.target.closest('[data-act],[data-go],[data-trade],[data-fstatus],[data-funding-stage],[data-ftopic],[data-fcreator],[data-range],[data-tside],[data-tmode],[data-tamt],[data-connect],[data-ptab],[data-ltab],[data-copy],[data-camt],[data-cside],[data-wstep],[data-win],[data-api]');if(!t)return;const d=t.dataset;
  if(d.trade){e.stopPropagation();e.preventDefault();return openTrade(d.id,d.trade,d.mode||'buy')}
  if(d.copy){e.stopPropagation();try{navigator.clipboard.writeText(d.copy).then(()=>toast('Copied'),()=>toast('Select and copy it from the page'))}catch(_){toast('Select and copy it from the page')}return}
  if(d.go&&!e.target.closest('a,button'))return go(d.go);
  if(d.go&&t.matches('.ti'))return go(d.go);
  if(d.fstatus){S.f.status=d.fstatus;render.keep=1;if(CUR==='funding'&&d.fstatus!=='funding'){CUR='markets';history.replaceState(null,'','#markets')}rerender();render.keep=0;return}
+ if(d.fundingStage){S.f.fundingStage=d.fundingStage;return rerender()}
  if(d.ftopic){S.f.topic=d.ftopic;render.keep=1;rerender();render.keep=0;return}
  if(d.fcreator){S.f.creator=S.f.creator===d.fcreator?null:d.fcreator;render.keep=1;rerender();render.keep=0;return}
  if(d.range){S.range=d.range;$$('.ranges button').forEach(b=>b.classList.toggle('on',b===t));const m=M(CUR.slice(2));return priceChart($('#pchart'),m)}
