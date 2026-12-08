@@ -14,13 +14,15 @@ The creator can define opening depth as a concrete trade size and maximum price 
 
 The published rules specify the source and deadline before funding. The wallet that creates the vault is the on-chain market authority. Pencils enables its resolver controls after trading and the published deadline close. Creator resolution requires trust in that wallet’s decision. An independent resolver or a dispute mechanism would require additional integration.
 
-The submission runs on Solana devnet with test funds. The ZEC example had 130 mUSDC in opening commitments, a confirmed market launch, a verified post-launch swap, and a confirmed LP claim. These are devnet integration results. Trading has closed on that example, and the market awaits resolution.
+The submission runs on Solana devnet with test funds. The ZEC example had 130 mUSDC in opening commitments, a confirmed market launch, a verified post-launch swap, and a confirmed LP claim. These are devnet integration results. The BTC example gives judges a separate market to inspect and trade while its trading window is open.
 
 ## Review the live build
 
 - [Pencils Launch](https://pencils.buzz/launch/) for proposal creation, vault funding, and launch readiness.
 - [Pencils.buzz](https://pencils.buzz/#markets) for listed markets and direct trading through Predict.
-- [Technical demo](https://pencils.buzz/demovideo) for a product walkthrough.
+- [BTC/USD market](https://pencils.buzz/solana/market/462f57e5-77b5-4843-8bf5-50a1eff879aa) and its [Predict market account on Solana devnet](https://explorer.solana.com/address/BjEmWoZ2pUUtMqLHdCkFhfJGrS9zwmJokRTZacNduEZu?cluster=devnet).
+- [Pitch video](https://pencils.buzz/demovideo/#pitch) for the problem, product, and audience.
+- [Technical demo](https://pencils.buzz/demovideo/#technical) for the vault, trading, and API walkthrough.
 - [Confirmed ZEC launch](https://pencils.buzz/solana/market/1c3d4c63-b25b-49ff-8a94-74d92287ceb5) and the [Solana devnet market account](https://explorer.solana.com/address/7gq2WzXVs64zVwydjYQftXMmiPFrfpDeCfxsYmKKeYbz?cluster=devnet).
 - [Confirmed launch transaction](https://explorer.solana.com/tx/42ysBjcc2hVFpaDJcmeZHWfBYxzRCd5jZQ4ddh4UcasAxbZrs5s9XD2td7MG5Q6trBndDi3p9G3cZmcCqrg7pqTG?cluster=devnet) and a [confirmed post-launch swap](https://explorer.solana.com/tx/489h4JVsjihu6Z9rfcmgEnv1FmXenmcUUiAKW3GNNRWCeyFzPje5GiZT5rToHDTRLe9doRQYDvEKorxsyFukorw3?cluster=devnet).
 - [Confirmed LP claim](https://explorer.solana.com/tx/cCFMFnYuNsagW4cmPNYUGzgw7SKuCRCUwa3YVgmzQXrirdEmxMtPfqxW5daq6XhwUoJ38hiuhFHNTeg1pM31xNo?cluster=devnet).

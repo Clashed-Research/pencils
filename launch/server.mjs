@@ -22,8 +22,16 @@ db.exec(`CREATE TABLE IF NOT EXISTS proposal_wallet (
   proposal_id TEXT PRIMARY KEY REFERENCES proposals(id),
   token_hash BLOB NOT NULL, vault TEXT UNIQUE
 )`);
+// Historical test vaults remain addressable and available to Portfolio for claims.
+const archivedDiscoveryIds = [
+  "211f0773-7385-4424-be91-d6e06fd7b6dc", // Superseded Perijove proposal
+  "7954dd6d-f4d2-4076-bc5b-98677b64ea69", // Non-binary BTC test proposal
+  "5fd0b6aa-b350-4838-b445-ed0ea6539aa8", // Expired duplicate hackathon proposal
+  "12c3d08e-54b1-4018-9163-44495d0e67dd", // Expired duplicate ZEC proposal
+];
 const list = db.prepare(`SELECT p.* FROM proposals p JOIN proposal_wallet w ON p.id = w.proposal_id
-  WHERE w.vault IS NOT NULL ORDER BY p.created_at DESC LIMIT 100`);
+  WHERE w.vault IS NOT NULL AND p.id NOT IN (${archivedDiscoveryIds.map(() => "?").join(", ")})
+  ORDER BY p.created_at DESC LIMIT 100`);
 const getWallet = db.prepare("SELECT token_hash, vault FROM proposal_wallet WHERE proposal_id = ?");
 const insertWallet = db.prepare("INSERT INTO proposal_wallet (proposal_id, token_hash) VALUES (?, ?)");
 const linkVault = db.prepare("UPDATE proposal_wallet SET vault = ? WHERE proposal_id = ? AND vault IS NULL");
@@ -139,7 +147,7 @@ createServer(async (req, res) => {
   }
   if (path === "/api/v1/proposals") {
     if (req.method === "GET") {
-      const proposals = list.all().map(withDepth);
+      const proposals = list.all(...archivedDiscoveryIds).map(withDepth);
       if (searchParams.get("readiness") !== "1") return json(res, 200, proposals);
       try {
         return json(res, 200, await readProposalStates(proposals));
