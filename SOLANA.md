@@ -4,7 +4,7 @@ Pencils Launch publishes confirmed Solana devnet markets backed by Predict’s p
 
 ## Discover a market
 
-Fetch the feed from your application server. Each record includes the Solana market address, numeric Predict market ID, proposal ID, and timestamps in Unix seconds.
+Fetch the feed from your application server. Each record includes the Solana market address, Predict market ID as a string, proposal ID, and timestamps in Unix seconds.
 
 ```js
 const launch = "https://pencils.buzz/launch";
@@ -23,6 +23,7 @@ for (const market of markets) {
 | `address` | Identify the pool on Solana and use it with the Predict SDK |
 | `marketId` | Link to the corresponding market in the Predict devnet app |
 | `startsAt`, `endsAt` | Show the market’s on-chain trading window |
+| `yesPrice`, `openingYesPrice` | Derive the current NO price as `1 - yesPrice` and compare the YES price with its opening value. Prices range from 0 to 1 or are `null` when unavailable. Use settlement fields for the resolved outcome. |
 | `resolved`, `winningSide` | Show settlement state. Predict uses `0` for unresolved, `1` for YES, and `2` for NO |
 | `path` | Open the market on Pencils.buzz using the relative URL |
 
@@ -43,6 +44,7 @@ All paths are relative to `https://pencils.buzz/launch`.
 | `GET /api/v1/depth?orderUsdc=3&maxMovePoints=5&openingYesPercent=50` | An estimate of the liquidity needed for an opening trade |
 
 Proposals join the public feed after a Predict vault has been confirmed and linked. The vault's on-chain minimum and the app's depth target are separate readiness checks.
+Archived test proposals are omitted from discovery. Their direct proposal and vault-readiness endpoints remain available, and eligible claims remain accessible through Portfolio.
 
 New Coinbase candle markets can specify a USD threshold before funding. The evidence response adds the threshold and calculated outcome once Coinbase publishes the exact candle. Pencils checks that outcome when preparing the creator’s settlement transaction.
 

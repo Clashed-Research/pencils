@@ -12,7 +12,7 @@ The creator can define opening depth as a concrete trade size and maximum price 
 
 ## Resolution and devnet evidence
 
-The published rules specify the source and deadline before funding. The wallet that creates the vault is the on-chain market authority. Pencils enables its resolver controls after trading and the published deadline close. Creator resolution requires trust in that wallet’s decision. An independent resolver or a dispute mechanism would require additional integration.
+The published rules specify the source and deadline before funding. The wallet that creates the vault is the on-chain market authority and can sign settlement once trading has closed and the published deadline has passed. For structured Coinbase threshold markets, Pencils checks the specified candle and prepares settlement only for the matching outcome. The creator wallet retains on-chain settlement authority.
 
 The submission runs on Solana devnet with test funds. The ZEC example had 130 mUSDC in opening commitments, a confirmed market launch, a verified post-launch swap, and a confirmed LP claim. These are devnet integration results. The BTC example gives judges a separate market to inspect and trade while its trading window is open.
 
@@ -33,7 +33,7 @@ The submission runs on Solana devnet with test funds. The ZEC example had 130 mU
 1. Open Launch and save a private proposal with a question, evidence, rules, a UTC deadline, and an opening-depth goal.
 2. Confirm the vault with a Solana devnet wallet, then open the proposal from the Funding tab. Backers can pool mUSDC during the funding window.
 3. When funding ends, inspect the on-chain minimum and the depth estimate at the actual split. A ready proposal can be launched with a wallet signature. An eligible failed launch can be refunded by its backers.
-4. Open the confirmed market on Pencils.buzz. An active market accepts wallet-signed Predict trades. After the applicable deadline, the creator wallet can publish the final outcome.
+4. Open the confirmed market on Pencils.buzz. Active market cards show YES and NO prices and movement since opening. Traders sign Predict swaps from the market page. After the applicable deadline, the creator wallet can publish the final outcome.
 5. Open [Portfolio](https://pencils.buzz/#portfolio) to redeem winning shares after settlement, see outcome holdings, claim eligible refunds or LP shares, and review estimated LP returns.
 
 Devnet SOL pays transaction fees. Predict mUSDC supplies the devnet collateral. The confirmed ZEC example can be read without a wallet. Check the live market feed for a market with trading still open.
