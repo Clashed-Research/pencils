@@ -855,7 +855,7 @@
         source: draft.src, orderUsdc: draft.order, maxMovePoints: draft.move, openingYesPercent: draft.p0,
         fundingMinutes: Math.round((draft.win ?? 1) * 1440), topic: draft.topic,
         tradingClose: draft.tradingClose ? draft.tradingClose + ":00Z" : null,
-        priceThresholdUsd: draft.usePrice ? draft.priceThresholdUsd : null,
+        priceThresholdUsd: draft.usePrice ? plainUsdThreshold(draft.priceThresholdUsd) : null,
       }),
     });
     if (row.creatorToken) localStorage.setItem("launch-owner:" + row.id, row.creatorToken);
