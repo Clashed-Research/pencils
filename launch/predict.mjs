@@ -280,19 +280,23 @@ export async function listLaunchedMarkets(proposals) {
   for (const [index, vault] of vaults.entries()) {
     const proposal = proposals[index];
     if (vault?.launched && vault.collateralMint.equals(mint) && vaultName(vault) === proposal.question) {
-      launched.push({ proposal, address: vault.market });
+      launched.push({ proposal, address: vault.market, openingYesBps: vault.winningPriceBps });
     }
   }
   if (!launched.length) return [];
   const markets = await client.accounts.market.fetchMultiple(launched.map(({ address }) => address));
   return markets.flatMap((market, index) => {
     if (!market || !market.collateralMint.equals(mint)) return [];
-    const { proposal, address } = launched[index];
+    const { proposal, address, openingYesBps } = launched[index];
+    const yesPrice = market.resolved ? null : portfolioMarketValue(market, Date.now() / 1000).basisYes;
     return [{
       proposalId: proposal.id, question: proposal.question, network: "devnet",
       address: address.toBase58(), marketId: market.marketId.toString(),
       startsAt: Number(market.startTs.toString()), endsAt: Number(market.endTs.toString()),
       resolved: market.resolved, winningSide: market.winningSide,
+      yesPrice: Number.isFinite(yesPrice) && yesPrice >= 0 && yesPrice <= 1 ? yesPrice : null,
+      openingYesPrice: Number.isInteger(openingYesBps) && openingYesBps > 0 && openingYesBps < 10_000
+        ? openingYesBps / 10_000 : null,
       path: "/solana/market/" + proposal.id,
     }];
   });

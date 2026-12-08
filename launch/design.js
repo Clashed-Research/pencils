@@ -522,12 +522,32 @@
   }
 
   notFound = (kind) => kind === "market" && isDirectMarket() ? confirmedMarketDetail() : renderNotFound(kind);
+  function marketPrices(market) {
+    if (market.status === "resolved") {
+      const winner = market.winningSide === 1 ? "YES" : market.winningSide === 2 ? "NO" : null;
+      return winner ? `<p class="market-result ${winner.toLowerCase()}">Resolved ${winner}</p>` : "";
+    }
+    if (!Number.isFinite(market.yesPrice)) return '<p class="note">Market prices unavailable</p>';
+    const yes = Math.round(market.yesPrice * 1000) / 10;
+    const no = Math.round((100 - yes) * 10) / 10;
+    const move = Number.isFinite(market.openingYesPrice)
+      ? Math.round((market.yesPrice - market.openingYesPrice) * 1000) / 10 : null;
+    const direction = move > 0 ? "up" : move < 0 ? "down" : "flat";
+    const lead = yes === no ? "Even at market price" : yes > no ? "YES favored" : "NO favored";
+    return `<div class="market-prices">
+      <div class="market-price-label"><span>Market prices</span><span>${lead}</span></div>
+      <div class="market-price-sides"><span class="yes">YES <b>${yes}%</b></span><span class="no">NO <b>${no}%</b></span></div>
+      <div class="market-price-bar" aria-hidden="true"><span style="width:${yes}%"></span></div>
+      ${move === null ? "" : `<div class="market-price-move ${direction}">YES ${move > 0 ? "+" : ""}${move} pts since open</div>`}
+    </div>`;
+  }
   marketCard = (market) => {
     if (!market.confirmed) return renderMarketCard(market);
     const state = { trading: "Trading", resolved: "Resolved", ended: "Awaiting resolution" }[market.status];
     return `<article class="card">
       <div class="ctop"><span class="who">Solana Devnet</span><span class="chip ${market.status === "trading" ? "trading" : ""}">${state}</span></div>
       <h2 class="q">${esc(market.q)}</h2>
+      ${marketPrices(market)}
       <div class="cfoot"><span class="mono">${esc(shortA(market.addr))}</span>
       <a class="btn line" href="${esc(market.href)}">Open market</a></div>
     </article>`;
@@ -830,6 +850,7 @@
         dl: new Date(row.endsAt * 1000).toISOString().slice(0, 10),
         status: row.resolved ? "resolved" : now >= row.endsAt * 1000 ? "ended" : "trading",
         endsAt: row.endsAt * 1000,
+        yesPrice: row.yesPrice, openingYesPrice: row.openingYesPrice, winningSide: row.winningSide,
         vol: 0,
       })));
       feedError = "";
